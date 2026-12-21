@@ -18,6 +18,7 @@ const router = createRouter({
         { path: 'tunnels', name: 'tunnels', component: () => import('@/views/TunnelsView.vue') },
         { path: 'routes', name: 'routes', component: () => import('@/views/RoutesView.vue') },
         { path: 'inspector', name: 'inspector', component: () => import('@/views/InspectorView.vue') },
+        { path: 'audit', name: 'audit', component: () => import('@/views/AuditLogsView.vue') },
         { path: 'settings', name: 'settings', component: () => import('@/views/SettingsView.vue') },
       ],
     },

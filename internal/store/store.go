@@ -23,8 +23,17 @@ import (
 
 var ErrNotFound = errors.New("not found")
 
+// dummyBcryptHash matches bcrypt.DefaultCost so failed lookups for nonexistent users
+// spend equivalent CPU time and resist timing-based username enumeration.
+var dummyBcryptHash []byte
+
+func init() {
+	dummyBcryptHash, _ = bcrypt.GenerateFromPassword([]byte("qingzhou-dummy-password"), bcrypt.DefaultCost)
+}
+
 type Store struct {
-	db *sql.DB
+	db   *sql.DB
+	path string
 }
 
 func Open(path string) (*Store, error) {
@@ -42,8 +51,8 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
-	if err := s.migrate(); err != nil {
+	s := &Store{db: db, path: path}
+	if _, _, err := s.RunMigrations(context.Background()); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -54,72 +63,6 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error {
 	return s.db.Close()
-}
-
-func (s *Store) migrate() error {
-	stmts := []string{
-		`CREATE TABLE IF NOT EXISTS users (
-			id TEXT PRIMARY KEY,
-			username TEXT UNIQUE NOT NULL,
-			password_hash TEXT NOT NULL,
-			role TEXT NOT NULL DEFAULT 'admin',
-			created_at TEXT NOT NULL
-		);`,
-		`CREATE TABLE IF NOT EXISTS tunnels (
-			id TEXT PRIMARY KEY,
-			name TEXT NOT NULL,
-			description TEXT NOT NULL DEFAULT '',
-			token_hash TEXT UNIQUE NOT NULL,
-			token_prefix TEXT NOT NULL,
-			status TEXT NOT NULL DEFAULT 'offline',
-			transport_mode TEXT NOT NULL DEFAULT '',
-			client_version TEXT NOT NULL DEFAULT '',
-			client_host TEXT NOT NULL DEFAULT '',
-			remote_ip TEXT NOT NULL DEFAULT '',
-			last_seen_at TEXT,
-			created_at TEXT NOT NULL,
-			updated_at TEXT NOT NULL
-		);`,
-		`CREATE TABLE IF NOT EXISTS ingress_rules (
-			id TEXT PRIMARY KEY,
-			tunnel_id TEXT NOT NULL REFERENCES tunnels(id) ON DELETE CASCADE,
-			priority INTEGER NOT NULL DEFAULT 100,
-			hostname TEXT NOT NULL,
-			path_prefix TEXT NOT NULL DEFAULT '',
-			service_url TEXT NOT NULL,
-			protocol TEXT NOT NULL DEFAULT 'http',
-			host_override TEXT NOT NULL DEFAULT '',
-			origin_tls_verify INTEGER NOT NULL DEFAULT 1,
-			enabled INTEGER NOT NULL DEFAULT 1,
-			access_json TEXT NOT NULL DEFAULT '{"mode":"none"}',
-			created_at TEXT NOT NULL,
-			updated_at TEXT NOT NULL
-		);`,
-		`CREATE INDEX IF NOT EXISTS idx_rules_hostname ON ingress_rules(hostname);`,
-		`CREATE INDEX IF NOT EXISTS idx_rules_tunnel ON ingress_rules(tunnel_id);`,
-		`CREATE TABLE IF NOT EXISTS traffic_metrics_1m (
-			ts_minute TEXT NOT NULL,
-			tunnel_id TEXT NOT NULL,
-			rule_id TEXT NOT NULL,
-			requests INTEGER NOT NULL DEFAULT 0,
-			bytes_in INTEGER NOT NULL DEFAULT 0,
-			bytes_out INTEGER NOT NULL DEFAULT 0,
-			errors_4xx INTEGER NOT NULL DEFAULT 0,
-			errors_5xx INTEGER NOT NULL DEFAULT 0,
-			latency_sum_ms INTEGER NOT NULL DEFAULT 0,
-			PRIMARY KEY (ts_minute, tunnel_id, rule_id)
-		);`,
-		`CREATE TABLE IF NOT EXISTS settings (
-			key TEXT PRIMARY KEY,
-			value TEXT NOT NULL
-		);`,
-	}
-	for _, stmt := range stmts {
-		if _, err := s.db.Exec(stmt); err != nil {
-			return fmt.Errorf("migrate sqlite: %w", err)
-		}
-	}
-	return nil
 }
 
 // HashToken hashes a plaintext tunnel token with SHA-256.
@@ -166,6 +109,7 @@ func (s *Store) AuthenticateUser(ctx context.Context, username, password string)
 		`SELECT id, username, password_hash, role, created_at FROM users WHERE username = ?`, username,
 	).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &createdStr)
 	if errors.Is(err, sql.ErrNoRows) {
+		_ = bcrypt.CompareHashAndPassword(dummyBcryptHash, []byte(password))
 		return nil, ErrNotFound
 	}
 	if err != nil {

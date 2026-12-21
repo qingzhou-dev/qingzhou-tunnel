@@ -1,29 +1,40 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/qingzhou/qingzhou-tunnel/internal/protocol"
+	"github.com/qingzhou/qingzhou-tunnel/internal/server/agentdl"
 	"github.com/qingzhou/qingzhou-tunnel/internal/server/hub"
 	"github.com/qingzhou/qingzhou-tunnel/internal/server/inspector"
 	"github.com/qingzhou/qingzhou-tunnel/internal/server/proxy"
 	"github.com/qingzhou/qingzhou-tunnel/internal/store"
 )
 
-const sessionCookieName = "qz_session"
+const (
+	sessionCookieName = "qz_session"
+	csrfCookieName    = "qz_csrf"
+	requestSkewWindow = 2 * time.Minute
+)
 
 type sessionInfo struct {
 	UserID    string
 	Username  string
 	Role      string
+	CSRFToken string
 	ExpiresAt time.Time
 }
 
@@ -34,6 +45,8 @@ type Server struct {
 	inspector   *inspector.Inspector
 	defaults    store.Settings
 	fingerprint string
+	loginGuard  *loginGuard
+	nonces      *protocol.NonceCache
 
 	mu       sync.RWMutex
 	sessions map[string]sessionInfo
@@ -47,6 +60,8 @@ func New(st *store.Store, h *hub.Hub, p *proxy.Proxy, ins *inspector.Inspector, 
 		inspector:   ins,
 		defaults:    defaults,
 		fingerprint: fingerprint,
+		loginGuard:  newLoginGuard(),
+		nonces:      protocol.NewNonceCache(5*time.Minute, 16384),
 		sessions:    make(map[string]sessionInfo),
 	}
 }
@@ -87,6 +102,18 @@ func (s *Server) Register(mux *http.ServeMux) {
 	// Live Inspector
 	mux.HandleFunc("GET /api/v1/inspector/logs", s.requireAuth(s.handleInspectorLogs))
 	mux.HandleFunc("GET /api/v1/inspector/stream", s.requireAuth(s.handleInspectorStream))
+
+	// Audit Logs
+	mux.HandleFunc("GET /api/v1/audit-logs", s.requireAuth(s.handleListAuditLogs))
+
+	// System: Agent Downloads & SQLite Maintenance
+	mux.HandleFunc("GET /api/v1/system/agent-downloads", s.requireAuth(s.handleAgentDownloads))
+	mux.HandleFunc("GET "+protocol.AgentDownloadPrefix, agentdl.Serve)
+	mux.HandleFunc("GET /api/v1/system/db", s.requireAuth(s.handleDBStats))
+	mux.HandleFunc("POST /api/v1/system/db/migrate", s.requireAuth(s.handleDBMigrate))
+	mux.HandleFunc("POST /api/v1/system/db/vacuum", s.requireAuth(s.handleDBVacuum))
+	mux.HandleFunc("POST /api/v1/system/db/cleanup", s.requireAuth(s.handleDBCleanup))
+	mux.HandleFunc("POST /api/v1/system/db/backup", s.requireAuth(s.handleDBBackup))
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -97,6 +124,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.validateReplayHeaders(w, r) {
+		return
+	}
 	var body struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -105,48 +135,104 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	u, err := s.st.AuthenticateUser(r.Context(), strings.TrimSpace(body.Username), body.Password)
+	username := strings.TrimSpace(body.Username)
+	clientIP := clientIPFromRequest(r)
+	if allowed, retryAfter := s.loginGuard.Allow(clientIP, username); !allowed {
+		s.audit(r, username, "auth.login", "user", username, "blocked", "触发登录防爆破锁定")
+		writeRateLimitError(w, retryAfter)
+		return
+	}
+	u, err := s.st.AuthenticateUser(r.Context(), username, body.Password)
 	if err != nil {
+		if locked, retryAfter := s.loginGuard.RecordFailure(clientIP, username); locked {
+			s.audit(r, username, "auth.login", "user", username, "blocked", "连续失败触发防爆破锁定")
+			writeRateLimitError(w, retryAfter)
+			return
+		}
+		s.audit(r, username, "auth.login", "user", username, "failed", "用户名或密码错误")
 		writeError(w, http.StatusUnauthorized, "invalid username or password")
 		return
 	}
-	var raw [32]byte
-	_, _ = rand.Read(raw[:])
-	sid := base64.RawURLEncoding.EncodeToString(raw[:])
-	s.mu.Lock()
-	s.sessions[sid] = sessionInfo{
-		UserID:    u.ID,
-		Username:  u.Username,
-		Role:      u.Role,
-		ExpiresAt: time.Now().Add(7 * 24 * time.Hour),
-	}
-	s.mu.Unlock()
-
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookieName,
-		Value:    sid,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   7 * 24 * 3600,
-	})
-	writeJSON(w, http.StatusOK, map[string]any{"user": u})
+	s.loginGuard.ResetAccount(clientIP, username)
+	sess := s.issueSession(w, r, u.ID, u.Username, u.Role)
+	s.audit(r, u.Username, "auth.login", "user", u.ID, "success", "登录控制台成功")
+	writeJSON(w, http.StatusOK, map[string]any{"user": u, "csrf_token": sess.CSRFToken})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if sess, ok := s.sessionFromReq(r); ok {
+		if !s.validateCSRF(w, r, sess) || !s.validateReplayHeaders(w, r) {
+			return
+		}
+		s.audit(r, sess.Username, "auth.logout", "user", sess.UserID, "success", "主动退出登录")
+	}
 	if c, err := r.Cookie(sessionCookieName); err == nil {
 		s.mu.Lock()
 		delete(s.sessions, c.Value)
 		s.mu.Unlock()
 	}
+	secure := isHTTPSRequest(r)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name:     csrfCookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: false,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, userID, username, role string) sessionInfo {
+	var raw [32]byte
+	_, _ = rand.Read(raw[:])
+	sid := base64.RawURLEncoding.EncodeToString(raw[:])
+
+	var csrfRaw [24]byte
+	_, _ = rand.Read(csrfRaw[:])
+	csrf := base64.RawURLEncoding.EncodeToString(csrfRaw[:])
+
+	sess := sessionInfo{
+		UserID:    userID,
+		Username:  username,
+		Role:      role,
+		CSRFToken: csrf,
+		ExpiresAt: time.Now().Add(7 * 24 * time.Hour),
+	}
+	s.mu.Lock()
+	s.sessions[sid] = sess
+	s.mu.Unlock()
+
+	secure := isHTTPSRequest(r)
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    sid,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   7 * 24 * 3600,
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name:     csrfCookieName,
+		Value:    csrf,
+		Path:     "/",
+		HttpOnly: false,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   7 * 24 * 3600,
+	})
+	return sess
 }
 
 func (s *Server) sessionFromReq(r *http.Request) (sessionInfo, bool) {
@@ -170,8 +256,54 @@ func (s *Server) requireAuth(next func(http.ResponseWriter, *http.Request, sessi
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
+		if isMutatingMethod(r.Method) {
+			if !s.validateCSRF(w, r, sess) || !s.validateReplayHeaders(w, r) {
+				return
+			}
+		}
 		next(w, r, sess)
 	}
+}
+
+func (s *Server) validateCSRF(w http.ResponseWriter, r *http.Request, sess sessionInfo) bool {
+	got := strings.TrimSpace(r.Header.Get("X-CSRF-Token"))
+	if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(sess.CSRFToken)) != 1 {
+		writeError(w, http.StatusForbidden, "invalid or missing CSRF token")
+		return false
+	}
+	return true
+}
+
+func (s *Server) validateReplayHeaders(w http.ResponseWriter, r *http.Request) bool {
+	tsStr := strings.TrimSpace(r.Header.Get("X-Request-Timestamp"))
+	nonce := strings.TrimSpace(r.Header.Get("X-Request-Nonce"))
+	if tsStr == "" || len(nonce) < 16 || len(nonce) > 128 {
+		writeError(w, http.StatusBadRequest, "missing or invalid request replay headers")
+		return false
+	}
+	tsMs, err := strconv.ParseInt(tsStr, 10, 64)
+	if err != nil || !protocol.TimestampWithinWindow(tsMs, time.Now().UTC(), requestSkewWindow) {
+		writeError(w, http.StatusBadRequest, "request timestamp expired or invalid")
+		return false
+	}
+	if !s.nonces.Use("http:" + nonce) {
+		writeError(w, http.StatusConflict, "replayed request nonce rejected")
+		return false
+	}
+	return true
+}
+
+func isMutatingMethod(method string) bool {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
+}
+
+func isHTTPSRequest(r *http.Request) bool {
+	return r.TLS != nil
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, _ *http.Request, sess sessionInfo) {
@@ -181,6 +313,7 @@ func (s *Server) handleMe(w http.ResponseWriter, _ *http.Request, sess sessionIn
 			"username": sess.Username,
 			"role":     sess.Role,
 		},
+		"csrf_token": sess.CSRFToken,
 	})
 }
 
@@ -193,11 +326,34 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, se
 		writeError(w, http.StatusBadRequest, "new password must be at least 6 characters")
 		return
 	}
+	clientIP := clientIPFromRequest(r)
+	if allowed, retryAfter := s.loginGuard.AllowPasswordChange(clientIP, sess.UserID); !allowed {
+		writeRateLimitError(w, retryAfter)
+		return
+	}
 	if err := s.st.UpdateUserPassword(r.Context(), sess.UserID, body.OldPassword, body.NewPassword); err != nil {
+		if locked, retryAfter := s.loginGuard.RecordPasswordChangeFailure(clientIP, sess.UserID); locked {
+			s.audit(r, sess.Username, "auth.password_change", "user", sess.UserID, "blocked", "修改密码连续失败触发锁定")
+			writeRateLimitError(w, retryAfter)
+			return
+		}
+		s.audit(r, sess.Username, "auth.password_change", "user", sess.UserID, "failed", "当前密码校验失败")
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	s.loginGuard.ResetPasswordChange(clientIP, sess.UserID)
+
+	// Invalidate all existing sessions for this user and rotate the active session.
+	s.mu.Lock()
+	for sid, info := range s.sessions {
+		if info.UserID == sess.UserID {
+			delete(s.sessions, sid)
+		}
+	}
+	s.mu.Unlock()
+	rotated := s.issueSession(w, r, sess.UserID, sess.Username, sess.Role)
+	s.audit(r, sess.Username, "auth.password_change", "user", sess.UserID, "success", "修改管理员密码并清理旧会话")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "csrf_token": rotated.CSRFToken})
 }
 
 func (s *Server) handleDashboardStats(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
@@ -240,7 +396,7 @@ func (s *Server) handleListTunnels(w http.ResponseWriter, r *http.Request, _ ses
 	writeJSON(w, http.StatusOK, map[string]any{"tunnels": tunnels})
 }
 
-func (s *Server) handleCreateTunnel(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
+func (s *Server) handleCreateTunnel(w http.ResponseWriter, r *http.Request, sess sessionInfo) {
 	var body struct {
 		Name        string `json:"name"`
 		Description string `json:"description"`
@@ -254,6 +410,7 @@ func (s *Server) handleCreateTunnel(w http.ResponseWriter, r *http.Request, _ se
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit(r, sess.Username, "tunnel.create", "tunnel", t.ID, "success", "创建隧道："+t.Name)
 	settings, _ := s.st.GetSettings(r.Context(), s.defaults)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"tunnel":   t,
@@ -284,7 +441,7 @@ func (s *Server) handleGetTunnel(w http.ResponseWriter, r *http.Request, _ sessi
 	writeJSON(w, http.StatusOK, map[string]any{"tunnel": t})
 }
 
-func (s *Server) handleUpdateTunnel(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
+func (s *Server) handleUpdateTunnel(w http.ResponseWriter, r *http.Request, sess sessionInfo) {
 	id := r.PathValue("id")
 	var body struct {
 		Name        string `json:"name"`
@@ -303,10 +460,11 @@ func (s *Server) handleUpdateTunnel(w http.ResponseWriter, r *http.Request, _ se
 		writeError(w, status, err.Error())
 		return
 	}
+	s.audit(r, sess.Username, "tunnel.update", "tunnel", t.ID, "success", "更新隧道名称："+t.Name)
 	writeJSON(w, http.StatusOK, map[string]any{"tunnel": t})
 }
 
-func (s *Server) handleDeleteTunnel(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
+func (s *Server) handleDeleteTunnel(w http.ResponseWriter, r *http.Request, sess sessionInfo) {
 	id := r.PathValue("id")
 	s.hub.Kick(id, "tunnel deleted")
 	if err := s.st.DeleteTunnel(r.Context(), id); err != nil {
@@ -318,10 +476,11 @@ func (s *Server) handleDeleteTunnel(w http.ResponseWriter, r *http.Request, _ se
 		return
 	}
 	_ = s.proxy.Reload(r.Context())
+	s.audit(r, sess.Username, "tunnel.delete", "tunnel", id, "success", "删除隧道及其关联路由")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
+func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request, sess sessionInfo) {
 	id := r.PathValue("id")
 	t, token, err := s.st.RotateTunnelToken(r.Context(), id)
 	if err != nil {
@@ -333,6 +492,7 @@ func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request, _ ses
 		return
 	}
 	s.hub.Kick(id, "token rotated")
+	s.audit(r, sess.Username, "tunnel.rotate_token", "tunnel", t.ID, "success", "轮换隧道密钥："+t.Name)
 	settings, _ := s.st.GetSettings(r.Context(), s.defaults)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"tunnel":   t,
@@ -341,9 +501,14 @@ func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request, _ ses
 	})
 }
 
-func (s *Server) handleKickTunnel(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
+func (s *Server) handleKickTunnel(w http.ResponseWriter, r *http.Request, sess sessionInfo) {
 	id := r.PathValue("id")
 	kicked := s.hub.Kick(id, "disconnected by administrator")
+	detail := "客户端未在线"
+	if kicked {
+		detail = "强制断开在线客户端连接"
+	}
+	s.audit(r, sess.Username, "tunnel.kick", "tunnel", id, "success", detail)
 	writeJSON(w, http.StatusOK, map[string]any{"kicked": kicked})
 }
 
@@ -357,7 +522,7 @@ func (s *Server) handleListRules(w http.ResponseWriter, r *http.Request, _ sessi
 	writeJSON(w, http.StatusOK, map[string]any{"rules": rules})
 }
 
-func (s *Server) handleCreateRule(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
+func (s *Server) handleCreateRule(w http.ResponseWriter, r *http.Request, sess sessionInfo) {
 	var body store.Rule
 	body.OriginTLSVerify = true
 	body.Enabled = true
@@ -372,10 +537,12 @@ func (s *Server) handleCreateRule(w http.ResponseWriter, r *http.Request, _ sess
 	}
 	_ = s.proxy.Reload(r.Context())
 	s.hub.PushConfig(r.Context(), created.TunnelID)
+	s.audit(r, sess.Username, "rule.create", "rule", created.ID, "success",
+		fmt.Sprintf("新增路由 %s%s -> %s", created.Hostname, created.PathPrefix, created.ServiceURL))
 	writeJSON(w, http.StatusCreated, map[string]any{"rule": created})
 }
 
-func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
+func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request, sess sessionInfo) {
 	id := r.PathValue("id")
 	prev, err := s.st.GetRule(r.Context(), id)
 	if err != nil {
@@ -401,10 +568,16 @@ func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request, _ sess
 	if prev.TunnelID != updated.TunnelID {
 		s.hub.PushConfig(r.Context(), prev.TunnelID)
 	}
+	stateText := "停用"
+	if updated.Enabled {
+		stateText = "启用"
+	}
+	s.audit(r, sess.Username, "rule.update", "rule", updated.ID, "success",
+		fmt.Sprintf("更新路由 %s%s（状态：%s）", updated.Hostname, updated.PathPrefix, stateText))
 	writeJSON(w, http.StatusOK, map[string]any{"rule": updated})
 }
 
-func (s *Server) handleDeleteRule(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
+func (s *Server) handleDeleteRule(w http.ResponseWriter, r *http.Request, sess sessionInfo) {
 	id := r.PathValue("id")
 	tunnelID, err := s.st.DeleteRule(r.Context(), id)
 	if err != nil {
@@ -417,10 +590,11 @@ func (s *Server) handleDeleteRule(w http.ResponseWriter, r *http.Request, _ sess
 	}
 	_ = s.proxy.Reload(r.Context())
 	s.hub.PushConfig(r.Context(), tunnelID)
+	s.audit(r, sess.Username, "rule.delete", "rule", id, "success", "删除路由（所属隧道："+tunnelID+"）")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) handleReorderRules(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
+func (s *Server) handleReorderRules(w http.ResponseWriter, r *http.Request, sess sessionInfo) {
 	var body struct {
 		IDs []string `json:"ids"`
 	}
@@ -433,6 +607,7 @@ func (s *Server) handleReorderRules(w http.ResponseWriter, r *http.Request, _ se
 		return
 	}
 	_ = s.proxy.Reload(r.Context())
+	s.audit(r, sess.Username, "rule.reorder", "rule", "", "success", fmt.Sprintf("调整 %d 条路由优先级", len(body.IDs)))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -448,7 +623,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request, _ ses
 	})
 }
 
-func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
+func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request, sess sessionInfo) {
 	cur, _ := s.st.GetSettings(r.Context(), s.defaults)
 	if err := readJSON(r, &cur); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid settings payload")
@@ -458,6 +633,8 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request, _ se
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit(r, sess.Username, "settings.update", "settings", "global", "success",
+		fmt.Sprintf("更新接入设置：隧道 %s，边缘 %s", cur.PublicTunnelAddr, cur.PublicEdgeURL))
 	writeJSON(w, http.StatusOK, map[string]any{"settings": cur})
 }
 
@@ -510,16 +687,159 @@ func (s *Server) handleInspectorStream(w http.ResponseWriter, r *http.Request, _
 	}
 }
 
+func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	prefix := r.URL.Query().Get("prefix")
+	query := r.URL.Query().Get("q")
+	logs, total, err := s.st.ListAuditLogs(r.Context(), store.AuditFilter{
+		Limit:  limit,
+		Offset: offset,
+		Prefix: prefix,
+		Query:  query,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"logs":  logs,
+		"total": total,
+	})
+}
+
+func (s *Server) handleAgentDownloads(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
+	st, _ := s.st.GetSettings(r.Context(), s.defaults)
+	edgeBase := strings.TrimRight(st.PublicEdgeURL, "/")
+	if edgeBase == "" {
+		edgeBase = "http://127.0.0.1:8000"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"edge_url":  edgeBase,
+		"platforms": agentdl.ListStatus(),
+	})
+}
+
+func (s *Server) handleDBStats(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
+	st, err := s.st.GetDBStats(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) handleDBMigrate(w http.ResponseWriter, r *http.Request, sess sessionInfo) {
+	applied, ver, err := s.st.RunMigrations(r.Context())
+	if err != nil {
+		s.audit(r, sess.Username, "system.db_migrate", "database", "", "failed", err.Error())
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.audit(r, sess.Username, "system.db_migrate", "database", "", "success",
+		fmt.Sprintf("检查并执行结构迁移：新增 %d 项，当前版本 v%d", applied, ver))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"applied_count":  applied,
+		"schema_version": ver,
+		"latest_version": store.LatestSchemaVersion(),
+	})
+}
+
+func (s *Server) handleDBVacuum(w http.ResponseWriter, r *http.Request, sess sessionInfo) {
+	res, err := s.st.VacuumDB(r.Context())
+	if err != nil {
+		s.audit(r, sess.Username, "system.db_vacuum", "database", "", "failed", err.Error())
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.audit(r, sess.Username, "system.db_vacuum", "database", "", "success",
+		fmt.Sprintf("压缩数据库：优化前 %d 字节，优化后 %d 字节，回收 %d 字节", res.BeforeBytes, res.AfterBytes, res.ReclaimedBytes))
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleDBCleanup(w http.ResponseWriter, r *http.Request, sess sessionInfo) {
+	var body struct {
+		RetentionDays int  `json:"retention_days"`
+		CleanMetrics  bool `json:"clean_metrics"`
+		CleanAudit    bool `json:"clean_audit"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid cleanup payload")
+		return
+	}
+	if !body.CleanMetrics && !body.CleanAudit {
+		writeError(w, http.StatusBadRequest, "select at least one cleanup target")
+		return
+	}
+	res, err := s.st.CleanupOldData(r.Context(), body.RetentionDays, body.CleanMetrics, body.CleanAudit)
+	if err != nil {
+		s.audit(r, sess.Username, "system.db_cleanup", "database", "", "failed", err.Error())
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.audit(r, sess.Username, "system.db_cleanup", "database", "", "success",
+		fmt.Sprintf("清理 %d 天前历史数据：流量指标 %d 条，审计日志 %d 条", body.RetentionDays, res.DeletedMetrics, res.DeletedAuditLogs))
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleDBBackup(w http.ResponseWriter, r *http.Request, sess sessionInfo) {
+	tmpFile, err := s.st.BackupToTempFile(r.Context())
+	if err != nil {
+		s.audit(r, sess.Username, "system.db_backup", "database", "", "failed", err.Error())
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer func() { _ = os.Remove(tmpFile) }()
+
+	f, err := os.Open(tmpFile)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer f.Close()
+
+	filename := fmt.Sprintf("qingzhou-backup-%s.db", time.Now().UTC().Format("20060102-150405"))
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, f)
+
+	s.audit(r, sess.Username, "system.db_backup", "database", "", "success", "导出数据库备份："+filename)
+}
+
+func (s *Server) audit(r *http.Request, actor, action, resourceType, resourceID, status, detail string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = s.st.AddAuditLog(ctx, store.AuditLog{
+		Actor:        actor,
+		Action:       action,
+		ResourceType: resourceType,
+		ResourceID:   resourceID,
+		Detail:       detail,
+		ClientIP:     clientIPFromRequest(r),
+		Status:       status,
+	})
+}
+
 func (s *Server) buildAgentCommands(st store.Settings, token, name string) map[string]string {
 	addr := st.PublicTunnelAddr
 	if addr == "" {
 		addr = "127.0.0.1:7844"
+	}
+	edgeBase := strings.TrimRight(st.PublicEdgeURL, "/")
+	if edgeBase == "" {
+		edgeBase = "http://127.0.0.1:8000"
 	}
 	pinFlag := ""
 	if s.fingerprint != "" {
 		pinFlag = fmt.Sprintf(" --server-fingerprint %s", s.fingerprint)
 	}
 	cli := fmt.Sprintf("qingzhou-agent run --server %s --token %s%s", addr, token, pinFlag)
+	dlLinuxAmd64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/linux-amd64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", edgeBase, cli)
+	dlLinuxArm64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/linux-arm64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", edgeBase, cli)
+	dlDarwinArm64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/darwin-arm64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", edgeBase, cli)
+	dlWindows := fmt.Sprintf("Invoke-WebRequest -Uri \"%s/_qingzhou/agent/windows-amd64.exe\" -OutFile \"qingzhou-agent.exe\"; .\\qingzhou-agent.exe run --server %s --token %s%s", edgeBase, addr, token, pinFlag)
 	docker := fmt.Sprintf(`docker run -d --restart unless-stopped --name qz-%s --network host ghcr.io/qingzhou/qingzhou-agent:latest run --server %s --token %s%s`,
 		sanitizeName(name), addr, token, pinFlag)
 	systemd := fmt.Sprintf(`[Unit]
@@ -535,9 +855,13 @@ RestartSec=3
 [Install]
 WantedBy=multi-user.target`, name, cli)
 	return map[string]string{
-		"cli":     cli,
-		"docker":  docker,
-		"systemd": systemd,
+		"cli":                  cli,
+		"docker":               docker,
+		"systemd":              systemd,
+		"download_linux_amd64": dlLinuxAmd64,
+		"download_linux_arm64": dlLinuxArm64,
+		"download_darwin_arm64": dlDarwinArm64,
+		"download_windows":     dlWindows,
 	}
 }
 
@@ -594,4 +918,13 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]any{"error": msg})
+}
+
+func writeRateLimitError(w http.ResponseWriter, retryAfter time.Duration) {
+	secs := max(1, int(retryAfter.Round(time.Second).Seconds()))
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	writeJSON(w, http.StatusTooManyRequests, map[string]any{
+		"error":       fmt.Sprintf("too many failed login attempts, please try again in %d seconds", secs),
+		"retry_after": secs,
+	})
 }

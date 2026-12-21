@@ -124,3 +124,48 @@ type Settings struct {
 	TLSMode            string `json:"tls_mode"` // http | self-signed | auto | manual
 	DefaultNotFoundMsg string `json:"default_not_found_msg"`
 }
+
+type AuditLog struct {
+	ID           string    `json:"id"`
+	CreatedAt    time.Time `json:"created_at"`
+	Actor        string    `json:"actor"`
+	Action       string    `json:"action"`
+	ResourceType string    `json:"resource_type"`
+	ResourceID   string    `json:"resource_id"`
+	Detail       string    `json:"detail"`
+	ClientIP     string    `json:"client_ip"`
+	Status       string    `json:"status"` // success | failed | blocked
+}
+
+type SchemaMigrationInfo struct {
+	Version   int       `json:"version"`
+	Name      string    `json:"name"`
+	Checksum  string    `json:"checksum"`
+	AppliedAt time.Time `json:"applied_at"`
+}
+
+type DBStats struct {
+	Path                string                `json:"path"`
+	FileSizeBytes       int64                 `json:"file_size_bytes"`
+	WALSizeBytes        int64                 `json:"wal_size_bytes"`
+	SHMSizeBytes        int64                 `json:"shm_size_bytes"`
+	JournalMode         string                `json:"journal_mode"`
+	PageSize            int64                 `json:"page_size"`
+	PageCount           int64                 `json:"page_count"`
+	FreelistCount       int64                 `json:"freelist_count"`
+	SchemaVersion       int                   `json:"schema_version"`
+	LatestSchemaVersion int                   `json:"latest_schema_version"`
+	Migrations          []SchemaMigrationInfo `json:"migrations"`
+	Tables              map[string]int64      `json:"tables"`
+}
+
+type VacuumResult struct {
+	BeforeBytes    int64 `json:"before_bytes"`
+	AfterBytes     int64 `json:"after_bytes"`
+	ReclaimedBytes int64 `json:"reclaimed_bytes"`
+}
+
+type CleanupResult struct {
+	DeletedMetrics   int64 `json:"deleted_metrics"`
+	DeletedAuditLogs int64 `json:"deleted_audit_logs"`
+}

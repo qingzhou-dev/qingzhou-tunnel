@@ -26,6 +26,72 @@ export interface AgentCommands {
   cli: string
   docker: string
   systemd: string
+  download_linux_amd64: string
+  download_linux_arm64: string
+  download_darwin_arm64: string
+  download_windows: string
+}
+
+export interface AgentPlatformStatus {
+  id: string
+  label: string
+  goos: string
+  goarch: string
+  filename: string
+  available: boolean
+  size_bytes: number
+  download_path: string
+}
+
+export interface AuditLog {
+  id: string
+  created_at: string
+  actor: string
+  action: string
+  resource_type: string
+  resource_id: string
+  detail: string
+  client_ip: string
+  status: 'success' | 'failed' | 'blocked'
+}
+
+export interface SchemaMigrationInfo {
+  version: number
+  name: string
+  checksum: string
+  applied_at: string
+}
+
+export interface DBStats {
+  path: string
+  file_size_bytes: number
+  wal_size_bytes: number
+  shm_size_bytes: number
+  journal_mode: string
+  page_size: number
+  page_count: number
+  freelist_count: number
+  schema_version: number
+  latest_schema_version: number
+  migrations: SchemaMigrationInfo[]
+  tables: Record<string, number>
+}
+
+export interface MigrateResult {
+  applied_count: number
+  schema_version: number
+  latest_version: number
+}
+
+export interface VacuumResult {
+  before_bytes: number
+  after_bytes: number
+  reclaimed_bytes: number
+}
+
+export interface CleanupResult {
+  deleted_metrics: number
+  deleted_audit_logs: number
 }
 
 export interface AccessPolicy {

@@ -4,13 +4,13 @@
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  --color-canvas: #f6f7f9;
+  --color-canvas: #f5f7fa;
   --color-surface: #ffffff;
-  --color-surface-muted: #f0f2f5;
-  --color-line: #e2e6ec;
-  --color-ink: #111827;
-  --color-ink-muted: #526072;
-  --color-ink-subtle: #707e91;
+  --color-surface-muted: #eef2f6;
+  --color-line: #e2e8f0;
+  --color-ink: #0f172a;
+  --color-ink-muted: #475569;
+  --color-ink-subtle: #64748b;
   --color-accent: #0f52ba;
   --color-accent-hover: #0a3f94;
   --color-accent-soft: #eef4ff;
@@ -26,6 +26,11 @@
   color-scheme: light;
 }
 
+html {
+  /* Scales smoothly from 14px (mobile/laptop) to ~16px (2K/2560px) */
+  font-size: clamp(14px, calc(12.2px + 0.145vw), 16.5px);
+}
+
 html,
 body {
   margin: 0;
@@ -33,64 +38,82 @@ body {
   background-color: var(--color-canvas);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-size: 14px;
   line-height: 1.5;
+}
+
+body {
+  font-size: 1rem;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Crisp explicit transitions (no transition: all) */
+/* Crisp explicit transitions (never transition: all) */
 .ui-transition {
-  transition-property: color, background-color, border-color, opacity, transform;
+  transition-property: color, background-color, border-color, opacity, transform, box-shadow;
   transition-duration: 160ms;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ui-transition {
+  .ui-transition,
+  .input-base,
+  .btn-primary,
+  .btn-secondary,
+  .btn-danger {
     transition-duration: 0ms;
   }
 }
 
 .input-base {
   width: 100%;
-  border-radius: 8px;
+  border-radius: 0.55rem;
   border: 1px solid var(--color-line);
   background-color: var(--color-surface);
-  padding: 0.5rem 0.75rem;
-  font-size: 0.875rem;
+  padding: 0.55rem 0.8rem;
+  font-size: 1rem;
+  line-height: 1.45;
   color: var(--color-ink);
   outline: none;
   transition-property: border-color, box-shadow;
-  transition-duration: 140ms;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.input-base::placeholder {
+  color: #94a3b8;
 }
 
 .input-base:focus {
   border-color: var(--color-accent);
-  box-shadow: 0 0 0 3px rgba(15, 82, 186, 0.12);
+  box-shadow: 0 0 0 3px rgba(15, 82, 186, 0.14);
 }
 
 .btn-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.4rem;
-  border-radius: 8px;
+  gap: 0.45rem;
+  border-radius: 0.55rem;
   background-color: var(--color-accent);
   color: #ffffff;
   font-weight: 500;
-  font-size: 0.875rem;
-  padding: 0.5rem 0.9rem;
+  font-size: 1rem;
+  padding: 0.55rem 1.05rem;
   cursor: pointer;
   border: 1px solid transparent;
-  transition-property: background-color, transform;
-  transition-duration: 140ms;
+  transition-property: background-color, transform, box-shadow;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .btn-primary:hover {
   background-color: var(--color-accent-hover);
+}
+
+.btn-primary:active {
+  transform: translateY(0.5px);
 }
 
 .btn-primary:disabled {
@@ -102,40 +125,54 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.4rem;
-  border-radius: 8px;
+  gap: 0.45rem;
+  border-radius: 0.55rem;
   background-color: var(--color-surface);
   color: var(--color-ink);
   font-weight: 500;
-  font-size: 0.875rem;
-  padding: 0.5rem 0.85rem;
+  font-size: 1rem;
+  padding: 0.5rem 0.95rem;
   cursor: pointer;
   border: 1px solid var(--color-line);
   transition-property: background-color, border-color;
-  transition-duration: 140ms;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .btn-secondary:hover {
   background-color: var(--color-surface-muted);
+  border-color: #cbd5e1;
 }
 
 .btn-danger {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.4rem;
-  border-radius: 8px;
-  background-color: var(--color-err-soft);
-  color: var(--color-err);
+  gap: 0.45rem;
+  border-radius: 0.55rem;
+  background-color: var(--color-err);
+  color: #ffffff;
   font-weight: 500;
-  font-size: 0.875rem;
-  padding: 0.45rem 0.8rem;
+  font-size: 1rem;
+  padding: 0.5rem 1rem;
   cursor: pointer;
-  border: 1px solid #fecdca;
-  transition-property: background-color;
-  transition-duration: 140ms;
+  border: 1px solid transparent;
+  transition-property: background-color, opacity;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .btn-danger:hover {
-  background-color: #fee4e2;
+  background-color: #911c13;
+}
+
+/* Login architectural hairline grid */
+.login-backdrop {
+  background-color: #f5f7fa;
+  background-image:
+    radial-gradient(circle at 20% 18%, rgba(15, 82, 186, 0.08), transparent 44%),
+    radial-gradient(circle at 82% 84%, rgba(21, 94, 239, 0.06), transparent 46%),
+    linear-gradient(to right, rgba(15, 23, 42, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.03) 1px, transparent 1px);
+  background-size: auto, auto, 40px 40px, 40px 40px;
 }

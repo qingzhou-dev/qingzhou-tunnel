@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { Check, Copy } from 'lucide-vue-next'
-import { api } from '@/api'
-import type { Settings } from '@/types'
+import { Check, Copy, Database, Download, HardDrive, RefreshCw, Trash2 } from 'lucide-vue-next'
+import { api, formatBytes } from '@/api'
+import type { DBStats, Settings } from '@/types'
+import ConfirmModal from '@/components/ConfirmModal.vue'
 
 const settings = ref<Settings>({
   base_domain: '',
@@ -15,34 +16,61 @@ const settings = ref<Settings>({
 })
 const fingerprint = ref('')
 const savedMsg = ref('')
+const saveErr = ref('')
 const copied = ref(false)
 
 const oldPassword = ref('')
 const newPassword = ref('')
+const confirmPassword = ref('')
 const pwMsg = ref('')
 const pwErr = ref('')
 
+// Database maintenance & migrations
+const dbStats = ref<DBStats | null>(null)
+const dbBusy = ref(false)
+const dbMsg = ref('')
+const dbErr = ref('')
+const retentionDays = ref(30)
+const cleanMetrics = ref(true)
+const cleanAudit = ref(false)
+const cleanupConfirmOpen = ref(false)
+
 async function load() {
-  const res = await api.getSettings()
+  const [res, db] = await Promise.all([api.getSettings(), api.dbStats()])
   settings.value = res.settings
   fingerprint.value = res.server_fingerprint
+  dbStats.value = db
+}
+
+async function refreshDB() {
+  dbStats.value = await api.dbStats()
 }
 
 async function save() {
   savedMsg.value = ''
-  await api.saveSettings(settings.value)
-  savedMsg.value = '已保存设置'
-  setTimeout(() => (savedMsg.value = ''), 2500)
+  saveErr.value = ''
+  try {
+    await api.saveSettings(settings.value)
+    savedMsg.value = '已保存设置'
+    setTimeout(() => (savedMsg.value = ''), 2500)
+  } catch (e) {
+    saveErr.value = e instanceof Error ? e.message : '保存失败'
+  }
 }
 
 async function updatePassword() {
   pwMsg.value = ''
   pwErr.value = ''
+  if (newPassword.value !== confirmPassword.value) {
+    pwErr.value = '两次输入的新密码不一致'
+    return
+  }
   try {
     await api.changePassword(oldPassword.value, newPassword.value)
     oldPassword.value = ''
     newPassword.value = ''
-    pwMsg.value = '密码已更新'
+    confirmPassword.value = ''
+    pwMsg.value = '密码已更新，其余旧登录会话已自动失效'
   } catch (e) {
     pwErr.value = e instanceof Error ? e.message : '修改失败'
   }
@@ -54,75 +82,298 @@ async function copyFP() {
   setTimeout(() => (copied.value = false), 1500)
 }
 
+async function runMigrate() {
+  dbBusy.value = true
+  dbMsg.value = ''
+  dbErr.value = ''
+  try {
+    const res = await api.dbMigrate()
+    dbMsg.value =
+      res.applied_count > 0
+        ? `自动迁移完成：新应用 ${res.applied_count} 项结构升级，当前版本 v${res.schema_version}`
+        : `数据库结构已是最新版本（v${res.schema_version}），无需迁移`
+    await refreshDB()
+  } catch (e) {
+    dbErr.value = e instanceof Error ? e.message : '检查迁移失败'
+  } finally {
+    dbBusy.value = false
+  }
+}
+
+async function runVacuum() {
+  dbBusy.value = true
+  dbMsg.value = ''
+  dbErr.value = ''
+  try {
+    const res = await api.dbVacuum()
+    dbMsg.value = `压缩完成：当前体积 ${formatBytes(res.after_bytes)}，回收空间 ${formatBytes(res.reclaimed_bytes)}`
+    await refreshDB()
+  } catch (e) {
+    dbErr.value = e instanceof Error ? e.message : '压缩失败'
+  } finally {
+    dbBusy.value = false
+  }
+}
+
+async function runBackup() {
+  dbBusy.value = true
+  dbMsg.value = ''
+  dbErr.value = ''
+  try {
+    const { blob, filename } = await api.dbBackup()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+    dbMsg.value = `已导出一致性数据库备份：${filename}`
+    await refreshDB()
+  } catch (e) {
+    dbErr.value = e instanceof Error ? e.message : '备份下载失败'
+  } finally {
+    dbBusy.value = false
+  }
+}
+
+async function runCleanup() {
+  cleanupConfirmOpen.value = false
+  dbBusy.value = true
+  dbMsg.value = ''
+  dbErr.value = ''
+  try {
+    const res = await api.dbCleanup(retentionDays.value, cleanMetrics.value, cleanAudit.value)
+    dbMsg.value = `清理完成：删除流量指标 ${res.deleted_metrics} 条，审计日志 ${res.deleted_audit_logs} 条`
+    await refreshDB()
+  } catch (e) {
+    dbErr.value = e instanceof Error ? e.message : '清理失败'
+  } finally {
+    dbBusy.value = false
+  }
+}
+
+function fmtDate(iso: string) {
+  return new Date(iso).toLocaleString('zh-CN', { hour12: false })
+}
+
 onMounted(load)
 </script>
 
 <template>
-  <div class="space-y-6 max-w-3xl">
+  <div class="space-y-6 2xl:space-y-8">
     <div>
-      <h1 class="text-[24px] font-semibold tracking-tight text-[#111827]">系统设置</h1>
-      <p class="text-[14px] text-[#526072] mt-1">配置公网隧道接入地址、证书指纹与管理员安全选项</p>
+      <h1 class="text-[1.85rem] font-semibold tracking-[-0.025em] text-[#0f172a]">系统设置</h1>
+      <p class="text-[1rem] text-[#475569] mt-1">配置公网隧道接入地址、管理员安全选项与数据库自动迁移维护</p>
     </div>
 
-    <section class="bg-white border border-[#e2e6ec] rounded-xl p-6 space-y-5">
-      <h2 class="text-[16px] font-semibold text-[#111827]">公网接入信息</h2>
+    <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      <section class="xl:col-span-7 bg-white border border-[#e2e8f0] rounded-xl p-6 2xl:p-7 space-y-5">
+        <h2 class="text-[1.143rem] font-semibold text-[#0f172a]">公网接入信息</h2>
 
-      <form @submit.prevent="save" class="space-y-4">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label class="block text-[13px] font-medium text-[#526072] mb-1.5">隧道接入地址（Agent --server）</label>
-            <input v-model="settings.public_tunnel_addr" placeholder="tunnel.example.com:7844" class="input-base font-mono" />
+        <form @submit.prevent="save" class="space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">隧道接入地址（客户端连接）</label>
+              <input v-model="settings.public_tunnel_addr" placeholder="tunnel.example.com:7844" class="input-base font-mono" />
+            </div>
+            <div>
+              <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">公网边缘地址（TCP/SSH 接入）</label>
+              <input v-model="settings.public_edge_url" placeholder="https://tunnel.example.com" class="input-base font-mono" />
+            </div>
           </div>
-          <div>
-            <label class="block text-[13px] font-medium text-[#526072] mb-1.5">公网边缘 URL（TCP/SSH --edge）</label>
-            <input v-model="settings.public_edge_url" placeholder="https://tunnel.example.com" class="input-base font-mono" />
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">默认根域名</label>
+              <input v-model="settings.base_domain" placeholder="example.com" class="input-base font-mono" />
+            </div>
+            <div>
+              <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">证书申请邮箱（ACME）</label>
+              <input v-model="settings.acme_email" type="email" placeholder="admin@example.com" class="input-base" />
+            </div>
           </div>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label class="block text-[13px] font-medium text-[#526072] mb-1.5">默认根域名</label>
-            <input v-model="settings.base_domain" placeholder="example.com" class="input-base font-mono" />
-          </div>
-          <div>
-            <label class="block text-[13px] font-medium text-[#526072] mb-1.5">ACME 邮箱</label>
-            <input v-model="settings.acme_email" type="email" placeholder="admin@example.com" class="input-base" />
-          </div>
-        </div>
 
-        <div class="flex items-center gap-3 pt-2">
-          <button type="submit" class="btn-primary">保存设置</button>
-          <span v-if="savedMsg" class="text-[13px] text-[#0d7a4e]">{{ savedMsg }}</span>
-        </div>
-      </form>
+          <div class="flex items-center gap-3 pt-2">
+            <button type="submit" class="btn-primary">保存设置</button>
+            <span v-if="savedMsg" class="text-[0.9375rem] text-[#0d7a4e]">{{ savedMsg }}</span>
+            <span v-if="saveErr" class="text-[0.9375rem] text-[#b42318]">{{ saveErr }}</span>
+          </div>
+        </form>
 
-      <div v-if="fingerprint" class="pt-4 border-t border-[#e2e6ec]">
-        <div class="flex items-center justify-between mb-1.5">
-          <span class="text-[13px] font-medium text-[#526072]">隧道 TLS 证书指纹（SHA-256 Pinning）</span>
-          <button @click="copyFP" class="inline-flex items-center gap-1 text-[13px] font-medium text-[#0f52ba] cursor-pointer">
-            <Check v-if="copied" class="w-3.5 h-3.5" />
-            <Copy v-else class="w-3.5 h-3.5" />
-            <span>{{ copied ? '已复制' : '复制' }}</span>
+        <div v-if="fingerprint" class="pt-5 border-t border-[#e2e8f0]">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-[0.9375rem] font-medium text-[#475569]">隧道通信证书指纹（SHA-256 固定校验）</span>
+            <button
+              @click="copyFP"
+              class="inline-flex items-center gap-1.5 text-[0.9375rem] font-medium text-[#0f52ba] hover:text-[#0a3f94] cursor-pointer ui-transition"
+            >
+              <Check v-if="copied" class="w-3.5 h-3.5" />
+              <Copy v-else class="w-3.5 h-3.5" />
+              <span>{{ copied ? '已复制' : '复制' }}</span>
+            </button>
+          </div>
+          <pre class="font-mono text-[0.9375rem] bg-[#f5f7fa] border border-[#e2e8f0] rounded-lg p-3.5 overflow-x-auto text-[#0f172a]">{{ fingerprint }}</pre>
+        </div>
+      </section>
+
+      <section class="xl:col-span-5 bg-white border border-[#e2e8f0] rounded-xl p-6 2xl:p-7 space-y-4">
+        <h2 class="text-[1.143rem] font-semibold text-[#0f172a]">修改管理员密码</h2>
+        <form @submit.prevent="updatePassword" class="space-y-4">
+          <div>
+            <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">当前密码</label>
+            <input v-model="oldPassword" type="password" required autocomplete="current-password" class="input-base" />
+          </div>
+          <div>
+            <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">新密码（至少 6 位）</label>
+            <input v-model="newPassword" type="password" required minlength="6" autocomplete="new-password" class="input-base" />
+          </div>
+          <div>
+            <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">确认新密码</label>
+            <input v-model="confirmPassword" type="password" required minlength="6" autocomplete="new-password" class="input-base" />
+          </div>
+          <p v-if="pwErr" class="text-[0.9375rem] text-[#b42318]">{{ pwErr }}</p>
+          <p v-if="pwMsg" class="text-[0.9375rem] text-[#0d7a4e]">{{ pwMsg }}</p>
+          <button type="submit" class="btn-secondary">更新密码</button>
+        </form>
+      </section>
+    </div>
+
+    <!-- Database Maintenance & DDL Auto-Migration Section -->
+    <section class="bg-white border border-[#e2e8f0] rounded-xl p-6 2xl:p-7 space-y-6">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 class="text-[1.143rem] font-semibold text-[#0f172a]">数据库维护与结构迁移</h2>
+          <p v-if="dbStats" class="text-[0.9375rem] text-[#475569] mt-0.5">
+            文件路径：<span class="font-mono">{{ dbStats.path }}</span> · 日志模式：预写日志 ({{ dbStats.journal_mode.toUpperCase() }}) · 表结构版本：
+            <span class="font-semibold text-[#0f172a]">第 {{ dbStats.schema_version }} 版</span>
+            <span v-if="dbStats.schema_version === dbStats.latest_schema_version" class="text-[#0d7a4e]">（已自动升级至最新）</span>
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2.5">
+          <button @click="runMigrate" :disabled="dbBusy" class="btn-secondary">
+            <RefreshCw class="w-4 h-4" />
+            <span>检查结构迁移</span>
+          </button>
+          <button @click="runVacuum" :disabled="dbBusy" class="btn-secondary">
+            <HardDrive class="w-4 h-4" />
+            <span>优化压缩</span>
+          </button>
+          <button @click="runBackup" :disabled="dbBusy" class="btn-primary">
+            <Download class="w-4 h-4" />
+            <span>导出数据库备份</span>
           </button>
         </div>
-        <pre class="font-mono text-[12px] bg-[#f6f7f9] border border-[#e2e6ec] rounded-lg p-3 overflow-x-auto text-[#111827]">{{ fingerprint }}</pre>
       </div>
+
+      <div
+        v-if="dbStats"
+        class="grid grid-cols-2 sm:grid-cols-4 border border-[#e2e8f0] rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-[#e2e8f0]"
+      >
+        <div class="p-4">
+          <div class="text-[0.9375rem] text-[#475569]">主库大小</div>
+          <div class="mt-1 text-[1.45rem] font-semibold tabular-nums text-[#0f172a]">{{ formatBytes(dbStats.file_size_bytes) }}</div>
+        </div>
+        <div class="p-4">
+          <div class="text-[0.9375rem] text-[#475569]">预写日志大小</div>
+          <div class="mt-1 text-[1.45rem] font-semibold tabular-nums text-[#0f172a]">{{ formatBytes(dbStats.wal_size_bytes) }}</div>
+        </div>
+        <div class="p-4">
+          <div class="text-[0.9375rem] text-[#475569]">数据页 / 空闲页</div>
+          <div class="mt-1 text-[1.45rem] font-semibold tabular-nums text-[#0f172a]">
+            {{ dbStats.page_count }} <span class="text-[0.9375rem] font-normal text-[#64748b]">/ {{ dbStats.freelist_count }}</span>
+          </div>
+        </div>
+        <div class="p-4">
+          <div class="text-[0.9375rem] text-[#475569]">表结构版本</div>
+          <div class="mt-1 text-[1.45rem] font-semibold tabular-nums text-[#0f172a]">
+            v{{ dbStats.schema_version }} <span class="text-[0.9375rem] font-normal text-[#64748b]">/ v{{ dbStats.latest_schema_version }}</span>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="dbStats" class="flex flex-wrap gap-x-6 gap-y-2 text-[0.9375rem] text-[#475569] tabular-nums">
+        <span class="inline-flex items-center gap-1.5">
+          <Database class="w-4 h-4 text-[#64748b]" />
+          用户 <strong class="text-[#0f172a]">{{ dbStats.tables.users || 0 }}</strong>
+        </span>
+        <span>隧道 <strong class="text-[#0f172a]">{{ dbStats.tables.tunnels || 0 }}</strong></span>
+        <span>路由 <strong class="text-[#0f172a]">{{ dbStats.tables.ingress_rules || 0 }}</strong></span>
+        <span>流量指标 <strong class="text-[#0f172a]">{{ dbStats.tables.traffic_metrics_1m || 0 }}</strong></span>
+        <span>审计日志 <strong class="text-[#0f172a]">{{ dbStats.tables.audit_logs || 0 }}</strong></span>
+      </div>
+
+      <!-- DDL Migration History -->
+      <div v-if="dbStats?.migrations?.length" class="border border-[#e2e8f0] rounded-xl overflow-hidden">
+        <div class="px-4 py-2.5 bg-[#f5f7fa] border-b border-[#e2e8f0] text-[0.9375rem] font-medium text-[#475569]">
+          DDL 自动升级迁移记录
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="text-[0.9375rem] text-[#64748b] border-b border-[#e2e8f0] whitespace-nowrap">
+                <th class="py-2.5 px-4 font-medium">版本</th>
+                <th class="py-2.5 px-4 font-medium">迁移说明</th>
+                <th class="py-2.5 px-4 font-medium">校验摘要</th>
+                <th class="py-2.5 px-4 font-medium">应用时间</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[#e2e8f0] text-[0.9375rem]">
+              <tr v-for="m in dbStats.migrations" :key="m.version">
+                <td class="py-2.5 px-4 font-mono font-medium text-[#0f172a] whitespace-nowrap">v{{ m.version }}</td>
+                <td class="py-2.5 px-4 text-[#0f172a]">{{ m.name }}</td>
+                <td class="py-2.5 px-4 font-mono text-[#64748b] whitespace-nowrap">{{ m.checksum }}</td>
+                <td class="py-2.5 px-4 font-mono text-[#475569] tabular-nums whitespace-nowrap">{{ fmtDate(m.applied_at) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="pt-5 border-t border-[#e2e8f0] flex flex-wrap items-center justify-between gap-4">
+        <div class="flex flex-wrap items-center gap-4">
+          <label class="inline-flex items-center gap-2 text-[0.9375rem] text-[#475569] whitespace-nowrap">
+            <span>清理早于</span>
+            <select v-model.number="retentionDays" class="input-base !w-24 py-1.5">
+              <option :value="7">7 天</option>
+              <option :value="30">30 天</option>
+              <option :value="90">90 天</option>
+              <option :value="180">180 天</option>
+            </select>
+            <span>的历史数据：</span>
+          </label>
+          <label class="inline-flex items-center gap-2 text-[0.9375rem] text-[#475569] cursor-pointer">
+            <input v-model="cleanMetrics" type="checkbox" class="rounded" />
+            <span>流量指标</span>
+          </label>
+          <label class="inline-flex items-center gap-2 text-[0.9375rem] text-[#475569] cursor-pointer">
+            <input v-model="cleanAudit" type="checkbox" class="rounded" />
+            <span>审计日志</span>
+          </label>
+        </div>
+
+        <button
+          @click="cleanupConfirmOpen = true"
+          :disabled="dbBusy || (!cleanMetrics && !cleanAudit)"
+          class="btn-secondary text-[#b42318] border-[#fecdca] hover:bg-[#fef3f2] disabled:opacity-45"
+        >
+          <Trash2 class="w-4 h-4" />
+          <span>执行清理</span>
+        </button>
+      </div>
+
+      <p v-if="dbMsg" class="text-[0.9375rem] text-[#0d7a4e]">{{ dbMsg }}</p>
+      <p v-if="dbErr" class="text-[0.9375rem] text-[#b42318]">{{ dbErr }}</p>
     </section>
 
-    <section class="bg-white border border-[#e2e6ec] rounded-xl p-6 space-y-4">
-      <h2 class="text-[16px] font-semibold text-[#111827]">修改管理员密码</h2>
-      <form @submit.prevent="updatePassword" class="space-y-4 max-w-sm">
-        <div>
-          <label class="block text-[13px] font-medium text-[#526072] mb-1.5">当前密码</label>
-          <input v-model="oldPassword" type="password" required class="input-base" />
-        </div>
-        <div>
-          <label class="block text-[13px] font-medium text-[#526072] mb-1.5">新密码（至少 6 位）</label>
-          <input v-model="newPassword" type="password" required minlength="6" class="input-base" />
-        </div>
-        <p v-if="pwErr" class="text-[13px] text-[#b42318]">{{ pwErr }}</p>
-        <p v-if="pwMsg" class="text-[13px] text-[#0d7a4e]">{{ pwMsg }}</p>
-        <button type="submit" class="btn-secondary">更新密码</button>
-      </form>
-    </section>
+    <ConfirmModal
+      v-if="cleanupConfirmOpen"
+      title="清理历史数据"
+      :message="`确定删除 ${retentionDays} 天前的所选历史数据吗？此操作无法撤销，建议先导出数据库备份。`"
+      confirm-label="确认清理"
+      danger
+      @confirm="runCleanup"
+      @cancel="cleanupConfirmOpen = false"
+    />
   </div>
 </template>

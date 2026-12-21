@@ -1,6 +1,13 @@
 package protocol
 
-import "time"
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"strconv"
+	"strings"
+	"time"
+)
 
 const (
 	// ProtocolVersion identifies the wire protocol spoken between agent and server.
@@ -11,6 +18,8 @@ const (
 	MaxFrameSize = 4 * 1024 * 1024
 	// TCPEndpointPath is the WebSocket endpoint used by `qingzhou-agent access tcp`.
 	TCPEndpointPath = "/_qingzhou/tcp"
+	// AgentDownloadPrefix is the HTTP path prefix for downloading qingzhou-agent binaries.
+	AgentDownloadPrefix = "/_qingzhou/agent/"
 )
 
 // TransportMode identifies the underlying multiplexed transport.
@@ -87,24 +96,66 @@ type StreamAck struct {
 type ControlMessageType string
 
 const (
-	MsgAuthReq    ControlMessageType = "auth_req"
-	MsgAuthResp   ControlMessageType = "auth_resp"
-	MsgConfigSync ControlMessageType = "config_sync"
-	MsgConfigAck  ControlMessageType = "config_ack"
-	MsgPing       ControlMessageType = "ping"
-	MsgPong       ControlMessageType = "pong"
-	MsgKick       ControlMessageType = "kick"
+	MsgAuthChallenge ControlMessageType = "auth_challenge"
+	MsgAuthReq       ControlMessageType = "auth_req"
+	MsgAuthResp      ControlMessageType = "auth_resp"
+	MsgConfigSync    ControlMessageType = "config_sync"
+	MsgConfigAck     ControlMessageType = "config_ack"
+	MsgPing          ControlMessageType = "ping"
+	MsgPong          ControlMessageType = "pong"
+	MsgKick          ControlMessageType = "kick"
 )
 
-// AuthRequest authenticates an agent session.
+// AuthChallenge is sent by the server on a fresh control stream to prevent AuthRequest replay.
+type AuthChallenge struct {
+	Challenge   string `json:"challenge"`
+	TimestampMs int64  `json:"timestamp_ms"`
+}
+
+// AuthRequest authenticates an agent session using challenge-response proof.
 type AuthRequest struct {
 	ProtocolVersion int           `json:"protocol_version"`
 	Token           string        `json:"token"`
+	Challenge       string        `json:"challenge"`
+	Nonce           string        `json:"nonce"`
+	TimestampMs     int64         `json:"timestamp_ms"`
+	Proof           string        `json:"proof"`
 	Version         string        `json:"version"`
 	Hostname        string        `json:"hostname"`
 	OS              string        `json:"os"`
 	Arch            string        `json:"arch"`
 	TransportMode   TransportMode `json:"transport_mode"`
+}
+
+// ComputeAuthProof computes HMAC-SHA256(SHA256(token), challenge|nonce|timestamp_ms).
+func ComputeAuthProof(token, challenge, nonce string, timestampMs int64) string {
+	key := sha256.Sum256([]byte(strings.TrimSpace(token)))
+	return computeAuthProofWithKey(key[:], challenge, nonce, timestampMs)
+}
+
+// VerifyAuthProof verifies an AuthRequest proof against the hex-encoded SHA-256 token hash.
+func VerifyAuthProof(tokenHashHex, challenge, nonce string, timestampMs int64, proofHex string) bool {
+	key, err := hex.DecodeString(strings.TrimSpace(tokenHashHex))
+	if err != nil || len(key) == 0 {
+		return false
+	}
+	got, err := hex.DecodeString(strings.TrimSpace(proofHex))
+	if err != nil {
+		return false
+	}
+	expectedHex := computeAuthProofWithKey(key, challenge, nonce, timestampMs)
+	expected, _ := hex.DecodeString(expectedHex)
+	return hmac.Equal(got, expected)
+}
+
+func computeAuthProofWithKey(key []byte, challenge, nonce string, timestampMs int64) string {
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(challenge))
+	_, _ = mac.Write([]byte("\n"))
+	_, _ = mac.Write([]byte(nonce))
+	_, _ = mac.Write([]byte("\n"))
+	_, _ = mac.Write([]byte(strconv.FormatInt(timestampMs, 10)))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // AuthResponse replies to AuthRequest with initial routing configuration.
@@ -148,13 +199,14 @@ type Kick struct {
 
 // Envelope wraps control-plane messages into a single frame.
 type Envelope struct {
-	Type       ControlMessageType `json:"type"`
-	AuthReq    *AuthRequest       `json:"auth_req,omitempty"`
-	AuthResp   *AuthResponse      `json:"auth_resp,omitempty"`
-	ConfigSync *ConfigSync        `json:"config_sync,omitempty"`
-	ConfigAck  *ConfigAck         `json:"config_ack,omitempty"`
-	Ping       *Ping              `json:"ping,omitempty"`
-	Pong       *Pong              `json:"pong,omitempty"`
-	Kick       *Kick              `json:"kick,omitempty"`
-	SentAt     time.Time          `json:"sent_at,omitzero"`
+	Type          ControlMessageType `json:"type"`
+	AuthChallenge *AuthChallenge     `json:"auth_challenge,omitempty"`
+	AuthReq       *AuthRequest       `json:"auth_req,omitempty"`
+	AuthResp      *AuthResponse      `json:"auth_resp,omitempty"`
+	ConfigSync    *ConfigSync        `json:"config_sync,omitempty"`
+	ConfigAck     *ConfigAck         `json:"config_ack,omitempty"`
+	Ping          *Ping              `json:"ping,omitempty"`
+	Pong          *Pong              `json:"pong,omitempty"`
+	Kick          *Kick              `json:"kick,omitempty"`
+	SentAt        time.Time          `json:"sent_at,omitzero"`
 }

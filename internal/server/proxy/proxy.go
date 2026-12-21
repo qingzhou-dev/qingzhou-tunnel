@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/qingzhou/qingzhou-tunnel/internal/protocol"
 	"github.com/qingzhou/qingzhou-tunnel/internal/server/access"
+	"github.com/qingzhou/qingzhou-tunnel/internal/server/agentdl"
 	"github.com/qingzhou/qingzhou-tunnel/internal/server/hub"
 	"github.com/qingzhou/qingzhou-tunnel/internal/server/inspector"
 	"github.com/qingzhou/qingzhou-tunnel/internal/store"
@@ -108,6 +109,10 @@ func hostMatches(pattern, host string) bool {
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == protocol.TCPEndpointPath {
 		p.handleTCPTunnel(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, protocol.AgentDownloadPrefix) {
+		agentdl.Serve(w, r)
 		return
 	}
 

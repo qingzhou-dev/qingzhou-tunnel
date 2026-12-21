@@ -146,12 +146,32 @@ func (a *Agent) connectAndServe(ctx context.Context) (kicked bool, err error) {
 		return false, fmt.Errorf("write control header: %w", err)
 	}
 
+	_ = ctrl.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var chEnv protocol.Envelope
+	if err := protocol.ReadFrame(ctrl, &chEnv); err != nil {
+		return false, fmt.Errorf("read auth challenge: %w", err)
+	}
+	if chEnv.Type != protocol.MsgAuthChallenge || chEnv.AuthChallenge == nil || chEnv.AuthChallenge.Challenge == "" {
+		return false, fmt.Errorf("unexpected auth challenge message: %s", chEnv.Type)
+	}
+
+	nonce, err := protocol.RandomHex(16)
+	if err != nil {
+		return false, fmt.Errorf("generate auth nonce: %w", err)
+	}
+	tsMs := time.Now().UTC().UnixMilli()
+	proof := protocol.ComputeAuthProof(a.cfg.Token, chEnv.AuthChallenge.Challenge, nonce, tsMs)
+
 	hostname, _ := os.Hostname()
 	if err := protocol.WriteFrame(ctrl, protocol.Envelope{
 		Type: protocol.MsgAuthReq,
 		AuthReq: &protocol.AuthRequest{
 			ProtocolVersion: protocol.ProtocolVersion,
 			Token:           a.cfg.Token,
+			Challenge:       chEnv.AuthChallenge.Challenge,
+			Nonce:           nonce,
+			TimestampMs:     tsMs,
+			Proof:           proof,
 			Version:         a.cfg.Version,
 			Hostname:        hostname,
 			OS:              runtime.GOOS,
@@ -163,7 +183,6 @@ func (a *Agent) connectAndServe(ctx context.Context) (kicked bool, err error) {
 		return false, fmt.Errorf("write auth request: %w", err)
 	}
 
-	_ = ctrl.SetReadDeadline(time.Now().Add(10 * time.Second))
 	var authEnv protocol.Envelope
 	if err := protocol.ReadFrame(ctrl, &authEnv); err != nil {
 		return false, fmt.Errorf("read auth response: %w", err)
@@ -236,6 +255,7 @@ func (a *Agent) connectAndServe(ctx context.Context) (kicked bool, err error) {
 	}()
 
 	// Read control messages.
+	lastCfgVersion := resp.ConfigVersion
 	ctrlErrCh := make(chan error, 1)
 	go func() {
 		for {
@@ -247,6 +267,11 @@ func (a *Agent) connectAndServe(ctx context.Context) (kicked bool, err error) {
 			switch env.Type {
 			case protocol.MsgConfigSync:
 				if env.ConfigSync != nil {
+					if env.ConfigSync.Version <= lastCfgVersion {
+						a.log.Warn("ignored stale or replayed config sync", "version", env.ConfigSync.Version, "last_version", lastCfgVersion)
+						continue
+					}
+					lastCfgVersion = env.ConfigSync.Version
 					a.applyRules(env.ConfigSync.Rules)
 					a.log.Info("config synced", "version", env.ConfigSync.Version, "rules", len(env.ConfigSync.Rules))
 					_ = sendCtrl(protocol.Envelope{

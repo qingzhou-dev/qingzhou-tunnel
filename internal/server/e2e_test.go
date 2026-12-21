@@ -129,16 +129,31 @@ func TestEndToEndDualStackAndTCP(t *testing.T) {
 	}
 	htmlBody, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.Contains(string(htmlBody), "Qingzhou Tunnel") {
+	if resp.StatusCode != 200 || !strings.Contains(string(htmlBody), "轻舟隧道") {
 		t.Fatalf("unexpected SPA response: status=%d body=%s", resp.StatusCode, htmlBody)
 	}
 
 	// 5. Authenticate admin API.
 	jar, _ := cookiejar.New(nil)
 	apiClient := &http.Client{Jar: jar, Timeout: 5 * time.Second}
+	var csrfToken string
 	apiPost := func(path, body string) map[string]any {
 		t.Helper()
-		r, err := apiClient.Post("http://"+adminAddr+path, "application/json", strings.NewReader(body))
+		req, err := http.NewRequest(http.MethodPost, "http://"+adminAddr+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("NEW POST %s: %v", path, err)
+		}
+		nonce, err := protocol.RandomHex(16)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Request-Timestamp", fmt.Sprintf("%d", time.Now().UTC().UnixMilli()))
+		req.Header.Set("X-Request-Nonce", nonce)
+		if csrfToken != "" {
+			req.Header.Set("X-CSRF-Token", csrfToken)
+		}
+		r, err := apiClient.Do(req)
 		if err != nil {
 			t.Fatalf("POST %s: %v", path, err)
 		}
@@ -150,6 +165,9 @@ func TestEndToEndDualStackAndTCP(t *testing.T) {
 		var out map[string]any
 		if err := json.Unmarshal(b, &out); err != nil {
 			t.Fatalf("unmarshal %s: %v", path, err)
+		}
+		if tok, ok := out["csrf_token"].(string); ok && tok != "" {
+			csrfToken = tok
 		}
 		return out
 	}

@@ -54,6 +54,7 @@ type Hub struct {
 	st        *store.Store
 	inspector *inspector.Inspector
 	logger    *slog.Logger
+	nonces    *protocol.NonceCache
 
 	mu      sync.RWMutex
 	tunnels map[string]*activeTunnel
@@ -65,6 +66,7 @@ func New(st *store.Store, ins *inspector.Inspector, logger *slog.Logger) *Hub {
 		st:        st,
 		inspector: ins,
 		logger:    logger,
+		nonces:    protocol.NewNonceCache(5*time.Minute, 16384),
 		tunnels:   make(map[string]*activeTunnel),
 	}
 }
@@ -89,6 +91,23 @@ func (h *Hub) HandleSession(ctx context.Context, sess transport.Session) {
 		return
 	}
 
+	challenge, err := protocol.RandomHex(32)
+	if err != nil {
+		h.logger.Error("generate auth challenge failed", "err", err)
+		return
+	}
+	if err := protocol.WriteFrame(ctrl, protocol.Envelope{
+		Type: protocol.MsgAuthChallenge,
+		AuthChallenge: &protocol.AuthChallenge{
+			Challenge:   challenge,
+			TimestampMs: time.Now().UTC().UnixMilli(),
+		},
+		SentAt: time.Now().UTC(),
+	}); err != nil {
+		h.logger.Warn("send auth challenge failed", "remote", sess.RemoteAddr(), "err", err)
+		return
+	}
+
 	var authEnv protocol.Envelope
 	if err := protocol.ReadFrame(ctrl, &authEnv); err != nil || authEnv.Type != protocol.MsgAuthReq || authEnv.AuthReq == nil {
 		h.logger.Warn("missing auth request", "remote", sess.RemoteAddr(), "err", err)
@@ -96,8 +115,20 @@ func (h *Hub) HandleSession(ctx context.Context, sess transport.Session) {
 	}
 	req := authEnv.AuthReq
 
+	if req.Challenge != challenge ||
+		len(req.Nonce) < 16 ||
+		!protocol.TimestampWithinWindow(req.TimestampMs, time.Now().UTC(), 2*time.Minute) ||
+		!h.nonces.Use(req.Nonce) {
+		h.logger.Warn("tunnel auth replay or stale request rejected", "remote", sess.RemoteAddr())
+		_ = protocol.WriteFrame(ctrl, protocol.Envelope{
+			Type:     protocol.MsgAuthResp,
+			AuthResp: &protocol.AuthResponse{OK: false, Error: "invalid, expired, or replayed auth challenge"},
+		})
+		return
+	}
+
 	tunnel, err := h.st.GetTunnelByToken(ctx, req.Token)
-	if err != nil {
+	if err != nil || !protocol.VerifyAuthProof(store.HashToken(req.Token), challenge, req.Nonce, req.TimestampMs, req.Proof) {
 		h.logger.Warn("tunnel auth rejected", "remote", sess.RemoteAddr(), "err", err)
 		_ = protocol.WriteFrame(ctrl, protocol.Envelope{
 			Type:     protocol.MsgAuthResp,

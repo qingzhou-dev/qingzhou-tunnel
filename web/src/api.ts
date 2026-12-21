@@ -1,27 +1,103 @@
 import type {
   AgentCommands,
+  AgentPlatformStatus,
+  AuditLog,
+  CleanupResult,
   DashboardStats,
+  DBStats,
+  MigrateResult,
   RequestLog,
   Rule,
   Settings,
   TrafficPoint,
   Tunnel,
   User,
+  VacuumResult,
 } from '@/types'
 
+export class ApiError extends Error {
+  status: number
+  retryAfter?: number
+
+  constructor(message: string, status: number, retryAfter?: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.retryAfter = retryAfter
+  }
+}
+
+let csrfTokenCache = ''
+
+function randomNonce(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  const bytes = new Uint8Array(16)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+function getCsrfToken(): string {
+  if (typeof document !== 'undefined') {
+    const match = document.cookie.match(/(?:^|;\s*)qz_csrf=([^;]+)/)
+    if (match) {
+      return decodeURIComponent(match[1])
+    }
+  }
+  return csrfTokenCache
+}
+
+function localizeErrorMessage(raw: string | undefined, status: number): string {
+  if (!raw) return `请求失败 (${status})`
+  const map: Record<string, string> = {
+    'invalid username or password': '用户名或密码错误',
+    'invalid request body': '请求参数格式无效',
+    unauthorized: '登录状态已失效，请重新登录',
+    'invalid or missing CSRF token': '安全令牌无效，请刷新页面后重试',
+    'missing or invalid request replay headers': '请求安全校验头缺失或无效',
+    'request timestamp expired or invalid': '请求时间戳已过期，请检查系统时间并重试',
+    'replayed request nonce rejected': '检测到重复提交的请求，已被拦截',
+    'current password is incorrect': '当前密码不正确',
+    'new password must be at least 6 characters': '新密码长度不能少于 6 位',
+    'tunnel name is required': '请输入隧道名称',
+    'invalid rule payload': '路由配置格式无效',
+    'hostname and service_url are required': '公网域名与内网目标地址不能为空',
+    'select at least one cleanup target': '请至少选择一项需要清理的历史数据',
+  }
+  return map[raw] ?? raw
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method ?? 'GET').toUpperCase()
+  const isMutating = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE'
+  const securityHeaders: Record<string, string> = {}
+  if (isMutating) {
+    securityHeaders['X-Request-Timestamp'] = String(Date.now())
+    securityHeaders['X-Request-Nonce'] = randomNonce()
+    const csrf = getCsrfToken()
+    if (csrf) {
+      securityHeaders['X-CSRF-Token'] = csrf
+    }
+  }
+
   const res = await fetch(path, {
     credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
+      ...securityHeaders,
       ...(init?.headers ?? {}),
     },
     ...init,
   })
   const text = await res.text()
   const data = text ? JSON.parse(text) : {}
+  if (typeof data.csrf_token === 'string' && data.csrf_token) {
+    csrfTokenCache = data.csrf_token
+  }
   if (!res.ok) {
-    throw new Error(data.error || `请求失败 (${res.status})`)
+    const retryAfter = typeof data.retry_after === 'number' ? data.retry_after : undefined
+    throw new ApiError(localizeErrorMessage(data.error, res.status), res.status, retryAfter)
   }
   return data as T
 }
@@ -33,7 +109,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     }),
-  logout: () => request<{ ok: boolean }>('/api/v1/auth/logout', { method: 'POST' }),
+  logout: async () => {
+    try {
+      return await request<{ ok: boolean }>('/api/v1/auth/logout', { method: 'POST' })
+    } finally {
+      csrfTokenCache = ''
+    }
+  },
   changePassword: (old_password: string, new_password: string) =>
     request<{ ok: boolean }>('/api/v1/auth/password', {
       method: 'POST',
@@ -93,6 +175,55 @@ export const api = {
     if (tunnelId) q.set('tunnel_id', tunnelId)
     if (hostname) q.set('hostname', hostname)
     return request<{ logs: RequestLog[] }>(`/api/v1/inspector/logs?${q.toString()}`)
+  },
+
+  auditLogs: (limit = 30, offset = 0, prefix = '', qText = '') => {
+    const q = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+    if (prefix) q.set('prefix', prefix)
+    if (qText) q.set('q', qText)
+    return request<{ logs: AuditLog[]; total: number }>(`/api/v1/audit-logs?${q.toString()}`)
+  },
+
+  agentDownloads: () =>
+    request<{ edge_url: string; platforms: AgentPlatformStatus[] }>('/api/v1/system/agent-downloads'),
+
+  dbStats: () => request<DBStats>('/api/v1/system/db'),
+  dbMigrate: () => request<MigrateResult>('/api/v1/system/db/migrate', { method: 'POST' }),
+  dbVacuum: () => request<VacuumResult>('/api/v1/system/db/vacuum', { method: 'POST' }),
+  dbCleanup: (retention_days: number, clean_metrics: boolean, clean_audit: boolean) =>
+    request<CleanupResult>('/api/v1/system/db/cleanup', {
+      method: 'POST',
+      body: JSON.stringify({ retention_days, clean_metrics, clean_audit }),
+    }),
+  dbBackup: async (): Promise<{ blob: Blob; filename: string }> => {
+    const headers: Record<string, string> = {
+      'X-Request-Timestamp': String(Date.now()),
+      'X-Request-Nonce': randomNonce(),
+    }
+    const csrf = getCsrfToken()
+    if (csrf) {
+      headers['X-CSRF-Token'] = csrf
+    }
+    const res = await fetch('/api/v1/system/db/backup', {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+    })
+    if (!res.ok) {
+      const text = await res.text()
+      let msg = `备份下载失败 (${res.status})`
+      try {
+        const data = JSON.parse(text)
+        if (data?.error) msg = data.error
+      } catch {
+        // ignore parse error
+      }
+      throw new ApiError(msg, res.status)
+    }
+    const disp = res.headers.get('Content-Disposition') || ''
+    const match = disp.match(/filename="([^"]+)"/)
+    const filename = match ? match[1] : 'qingzhou-backup.db'
+    return { blob: await res.blob(), filename }
   },
 }
 

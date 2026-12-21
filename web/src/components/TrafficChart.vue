@@ -9,6 +9,7 @@ const props = defineProps<{
 
 const el = ref<HTMLDivElement | null>(null)
 let chart: echarts.ECharts | null = null
+let ro: ResizeObserver | null = null
 
 function render() {
   if (!chart) return
@@ -21,25 +22,27 @@ function render() {
 
   chart.setOption({
     animationDuration: 260,
-    grid: { top: 20, right: 20, bottom: 28, left: 44 },
+    grid: { top: 22, right: 18, bottom: 30, left: 46 },
     tooltip: {
       trigger: 'axis',
-      backgroundColor: '#111827',
+      backgroundColor: '#0f172a',
       borderWidth: 0,
-      textStyle: { color: '#ffffff', fontSize: 12 },
+      padding: [8, 12],
+      textStyle: { color: '#f8fafc', fontSize: 13 },
     },
     xAxis: {
       type: 'category',
       boundaryGap: false,
       data: labels.length ? labels : ['暂无数据'],
-      axisLine: { lineStyle: { color: '#e2e6ec' } },
-      axisLabel: { color: '#707e91', fontSize: 12 },
+      axisLine: { lineStyle: { color: '#e2e8f0' } },
+      axisTick: { show: false },
+      axisLabel: { color: '#64748b', fontSize: 13 },
     },
     yAxis: {
       type: 'value',
       minInterval: 1,
-      splitLine: { lineStyle: { color: '#f0f2f5' } },
-      axisLabel: { color: '#707e91', fontSize: 12 },
+      splitLine: { lineStyle: { color: '#eef2f6' } },
+      axisLabel: { color: '#64748b', fontSize: 13 },
     },
     series: [
       {
@@ -48,7 +51,8 @@ function render() {
         smooth: true,
         symbol: 'circle',
         symbolSize: 5,
-        lineStyle: { color: '#0f52ba', width: 2 },
+        showSymbol: false,
+        lineStyle: { color: '#0f52ba', width: 2.2 },
         itemStyle: { color: '#0f52ba' },
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
@@ -63,7 +67,7 @@ function render() {
         type: 'line',
         smooth: true,
         symbol: 'none',
-        lineStyle: { color: '#b42318', width: 1.5, type: 'dashed' },
+        lineStyle: { color: '#b42318', width: 1.6, type: 'dashed' },
         itemStyle: { color: '#b42318' },
         data: errs.length ? errs : [0],
       },
@@ -71,25 +75,22 @@ function render() {
   })
 }
 
-function handleResize() {
-  chart?.resize()
-}
-
 onMounted(() => {
   if (!el.value) return
   chart = echarts.init(el.value)
   render()
-  window.addEventListener('resize', handleResize)
+  ro = new ResizeObserver(() => chart?.resize())
+  ro.observe(el.value)
 })
 
 watch(() => props.points, render, { deep: true })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('resize', handleResize)
+  ro?.disconnect()
   chart?.dispose()
 })
 </script>
 
 <template>
-  <div ref="el" class="w-full h-64"></div>
+  <div ref="el" class="w-full h-64 xl:h-80 2xl:h-96"></div>
 </template>

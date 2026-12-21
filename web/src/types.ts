@@ -1,0 +1,106 @@
+export interface User {
+  id: string
+  username: string
+  role: string
+}
+
+export interface Tunnel {
+  id: string
+  name: string
+  description: string
+  token_prefix: string
+  status: 'online' | 'offline'
+  transport_mode: string
+  client_version: string
+  client_host: string
+  remote_ip: string
+  last_seen_at?: string
+  rule_count: number
+  rtt_ms: number
+  active_streams: number
+  created_at: string
+  updated_at: string
+}
+
+export interface AgentCommands {
+  cli: string
+  docker: string
+  systemd: string
+}
+
+export interface AccessPolicy {
+  mode: 'none' | 'basic_auth' | 'api_key' | 'ip_allowlist'
+  basic_user?: string
+  basic_pass?: string
+  api_key?: string
+  ip_allowlist?: string[]
+  rate_limit_rps?: number
+}
+
+export interface Rule {
+  id: string
+  tunnel_id: string
+  tunnel_name?: string
+  priority: number
+  hostname: string
+  path_prefix: string
+  service_url: string
+  protocol: 'http' | 'https' | 'tcp' | 'ssh'
+  host_override: string
+  origin_tls_verify: boolean
+  enabled: boolean
+  access: AccessPolicy
+  created_at: string
+  updated_at: string
+}
+
+export interface DashboardStats {
+  total_tunnels: number
+  online_tunnels: number
+  total_rules: number
+  enabled_rules: number
+  requests_24h: number
+  bytes_in_24h: number
+  bytes_out_24h: number
+  errors_4xx_24h: number
+  errors_5xx_24h: number
+}
+
+export interface TrafficPoint {
+  minute: string
+  requests: number
+  bytes_in: number
+  bytes_out: number
+  errors_4xx: number
+  errors_5xx: number
+  avg_latency_ms: number
+}
+
+export interface RequestLog {
+  id: string
+  timestamp: string
+  tunnel_id: string
+  tunnel_name: string
+  rule_id: string
+  protocol: string
+  method: string
+  hostname: string
+  path: string
+  status: number
+  latency_ms: number
+  bytes_in: number
+  bytes_out: number
+  client_ip: string
+  user_agent?: string
+  error?: string
+}
+
+export interface Settings {
+  base_domain: string
+  panel_host: string
+  public_edge_url: string
+  public_tunnel_addr: string
+  acme_email: string
+  tls_mode: string
+  default_not_found_msg: string
+}

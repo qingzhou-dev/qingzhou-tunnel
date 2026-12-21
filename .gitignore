@@ -1,0 +1,10 @@
+bin/
+data/
+web/node_modules/
+web/dist/
+internal/server/webembed/dist/*
+!internal/server/webembed/dist/.gitkeep
+*.db
+*.db-shm
+*.db-wal
+.DS_Store

@@ -1,0 +1,28 @@
+services:
+  qingzhou-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: qingzhou-server
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8080:8080"
+      - "7844:7844/tcp"
+      - "7844:7844/udp"
+    environment:
+      QZ_HTTP_ADDR: ":80"
+      QZ_HTTPS_ADDR: ":443"
+      QZ_ADMIN_ADDR: ":8080"
+      QZ_TUNNEL_ADDR: ":7844"
+      QZ_TLS_MODE: "auto" # http | self-signed | auto | manual
+      QZ_ACME_EMAIL: "admin@example.com"
+      QZ_BASE_DOMAIN: "example.com"
+      QZ_PANEL_HOST: "panel.example.com"
+      QZ_PUBLIC_EDGE_URL: "https://example.com"
+      QZ_PUBLIC_TUNNEL_ADDR: "tunnel.example.com:7844"
+      QZ_ADMIN_USER: "admin"
+      QZ_ADMIN_PASSWORD: "change-me-now"
+    volumes:
+      - ./data:/data

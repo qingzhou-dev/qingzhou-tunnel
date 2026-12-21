@@ -42,6 +42,12 @@ func LoadOrGenerateSelfSigned(certPath, keyPath string, hosts ...string) (tls.Ce
 			return cert, fp, err
 		}
 	}
+	return RegenerateSelfSigned(certPath, keyPath, hosts...)
+}
+
+// RegenerateSelfSigned creates a fresh 10-year ECDSA self-signed certificate pair,
+// persists it to certPath/keyPath when provided, and returns its SHA-256 fingerprint.
+func RegenerateSelfSigned(certPath, keyPath string, hosts ...string) (tls.Certificate, string, error) {
 
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

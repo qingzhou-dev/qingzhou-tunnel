@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { Check, Copy, Database, Download, HardDrive, RefreshCw, Trash2 } from 'lucide-vue-next'
+import { computed, onMounted, ref } from 'vue'
+import { Check, Copy, Database, Download, HardDrive, RefreshCw, ShieldAlert, Trash2 } from 'lucide-vue-next'
 import { api, formatBytes } from '@/api'
 import type { DBStats, Settings } from '@/types'
 import ConfirmModal from '@/components/ConfirmModal.vue'
@@ -14,7 +14,20 @@ const settings = ref<Settings>({
   tls_mode: 'http',
   default_not_found_msg: '',
 })
+const tunnelHost = ref('')
+const tunnelPort = ref('7844')
+const edgeScheme = ref<'http' | 'https'>('http')
+const edgePort = ref('8000')
+const customEdgeMode = ref(false)
+const customEdgeURL = ref('')
+
 const fingerprint = ref('')
+const certManaged = ref(true)
+const certRotating = ref(false)
+const certConfirmOpen = ref(false)
+const certMsg = ref('')
+const certErr = ref('')
+
 const savedMsg = ref('')
 const saveErr = ref('')
 const copied = ref(false)
@@ -35,10 +48,68 @@ const cleanMetrics = ref(true)
 const cleanAudit = ref(false)
 const cleanupConfirmOpen = ref(false)
 
+function splitHostPort(addr: string): { host: string; port: string } {
+  const s = (addr || '').trim()
+  if (!s) return { host: '', port: '7844' }
+  const v6 = s.match(/^\[([^\]]+)\]:(\d+)$/)
+  if (v6) return { host: v6[1], port: v6[2] }
+  const idx = s.lastIndexOf(':')
+  if (idx > 0 && s.indexOf(':') === idx) {
+    return { host: s.slice(0, idx), port: s.slice(idx + 1) || '7844' }
+  }
+  return { host: s, port: '7844' }
+}
+
+function joinHostPort(host: string, port: string): string {
+  const h = host.trim()
+  const p = port.trim() || '7844'
+  if (!h) return `:${p}`
+  return h.includes(':') ? `[${h}]:${p}` : `${h}:${p}`
+}
+
+function buildEdgeURL(scheme: 'http' | 'https', host: string, port: string): string {
+  const h = host.trim() || '127.0.0.1'
+  const formattedHost = h.includes(':') ? `[${h}]` : h
+  const p = port.trim()
+  const isDefaultPort = (scheme === 'http' && (p === '' || p === '80')) || (scheme === 'https' && (p === '' || p === '443'))
+  return isDefaultPort ? `${scheme}://${formattedHost}` : `${scheme}://${formattedHost}:${p}`
+}
+
+const combinedTunnelAddr = computed(() => joinHostPort(tunnelHost.value, tunnelPort.value))
+const combinedEdgeURL = computed(() =>
+  customEdgeMode.value
+    ? customEdgeURL.value.trim().replace(/\/$/, '')
+    : buildEdgeURL(edgeScheme.value, tunnelHost.value, edgePort.value),
+)
+
 async function load() {
   const [res, db] = await Promise.all([api.getSettings(), api.dbStats()])
   settings.value = res.settings
+  const parsed = splitHostPort(res.settings.public_tunnel_addr)
+  tunnelHost.value = parsed.host
+  tunnelPort.value = parsed.port
+
+  customEdgeURL.value = res.settings.public_edge_url || ''
+  customEdgeMode.value = false
+  if (res.settings.public_edge_url) {
+    try {
+      const u = new URL(res.settings.public_edge_url)
+      const scheme = u.protocol === 'https:' ? 'https' : 'http'
+      const port = u.port || (scheme === 'https' ? '443' : '80')
+      const urlHost = u.hostname.replace(/^\[|\]$/g, '')
+      if (!parsed.host || urlHost === parsed.host) {
+        edgeScheme.value = scheme
+        edgePort.value = port
+      } else {
+        customEdgeMode.value = true
+      }
+    } catch {
+      customEdgeMode.value = true
+    }
+  }
+
   fingerprint.value = res.server_fingerprint
+  certManaged.value = res.cert_managed
   dbStats.value = db
 }
 
@@ -49,12 +120,31 @@ async function refreshDB() {
 async function save() {
   savedMsg.value = ''
   saveErr.value = ''
+  settings.value.public_tunnel_addr = combinedTunnelAddr.value
+  settings.value.public_edge_url = combinedEdgeURL.value
   try {
-    await api.saveSettings(settings.value)
+    const res = await api.saveSettings(settings.value)
+    settings.value = res.settings
     savedMsg.value = '已保存设置'
     setTimeout(() => (savedMsg.value = ''), 2500)
   } catch (e) {
     saveErr.value = e instanceof Error ? e.message : '保存失败'
+  }
+}
+
+async function rotateCert() {
+  certConfirmOpen.value = false
+  certRotating.value = true
+  certMsg.value = ''
+  certErr.value = ''
+  try {
+    const res = await api.rotateTunnelCert()
+    fingerprint.value = res.server_fingerprint
+    certMsg.value = '隧道证书已轮换并立即生效，请同步更新客户端启动命令中的指纹'
+  } catch (e) {
+    certErr.value = e instanceof Error ? e.message : '轮换证书失败'
+  } finally {
+    certRotating.value = false
   }
 }
 
@@ -165,7 +255,7 @@ onMounted(load)
   <div class="space-y-6 2xl:space-y-8">
     <div>
       <h1 class="text-[1.85rem] font-semibold tracking-[-0.025em] text-[#0f172a]">系统设置</h1>
-      <p class="text-[1rem] text-[#475569] mt-1">配置公网隧道接入地址、管理员安全选项与数据库自动迁移维护</p>
+      <p class="text-[1rem] text-[#475569] mt-1">配置公网隧道接入地址、通信证书指纹、管理员安全选项与数据库维护</p>
     </div>
 
     <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
@@ -173,16 +263,64 @@ onMounted(load)
         <h2 class="text-[1.143rem] font-semibold text-[#0f172a]">公网接入信息</h2>
 
         <form @submit.prevent="save" class="space-y-4">
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">隧道接入地址（客户端连接）</label>
-              <input v-model="settings.public_tunnel_addr" placeholder="tunnel.example.com:7844" class="input-base font-mono" />
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-4">
+            <div class="sm:col-span-5">
+              <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">公网 IP / 域名</label>
+              <input
+                v-model="tunnelHost"
+                placeholder="127.0.0.1 或 tunnel.example.com"
+                class="input-base font-mono"
+              />
             </div>
-            <div>
-              <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">公网边缘地址（TCP/SSH 接入）</label>
-              <input v-model="settings.public_edge_url" placeholder="https://tunnel.example.com" class="input-base font-mono" />
+            <div class="sm:col-span-3">
+              <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">隧道接入端口</label>
+              <input
+                v-model="tunnelPort"
+                inputmode="numeric"
+                placeholder="7844"
+                class="input-base font-mono tabular-nums"
+              />
+            </div>
+            <div class="sm:col-span-4">
+              <div class="flex items-center justify-between gap-2 mb-1.5">
+                <label class="block text-[0.9375rem] font-medium text-[#475569]">
+                  {{ customEdgeMode ? '自定义边缘地址' : '边缘协议与端口' }}
+                </label>
+                <button
+                  type="button"
+                  @click="customEdgeMode = !customEdgeMode; if (customEdgeMode && !customEdgeURL) customEdgeURL = buildEdgeURL(edgeScheme, tunnelHost, edgePort)"
+                  class="text-[0.875rem] text-[#0f52ba] hover:underline cursor-pointer"
+                >
+                  {{ customEdgeMode ? '跟随公网 IP' : '独立地址' }}
+                </button>
+              </div>
+              <div v-if="!customEdgeMode" class="flex items-center gap-2">
+                <select v-model="edgeScheme" aria-label="边缘协议" class="input-base !w-28 font-mono">
+                  <option value="http">http://</option>
+                  <option value="https">https://</option>
+                </select>
+                <input
+                  v-model="edgePort"
+                  inputmode="numeric"
+                  placeholder="8000"
+                  aria-label="边缘端口"
+                  class="input-base font-mono tabular-nums"
+                />
+              </div>
+              <input
+                v-else
+                v-model="customEdgeURL"
+                placeholder="https://edge.example.com"
+                class="input-base font-mono"
+              />
             </div>
           </div>
+
+          <div class="flex flex-wrap gap-x-6 gap-y-1 text-[0.9375rem] text-[#64748b]">
+            <span>客户端隧道连接：<span class="font-mono text-[#0f172a]">{{ combinedTunnelAddr }}</span></span>
+            <span>公网边缘地址：<span class="font-mono text-[#0f172a]">{{ combinedEdgeURL }}</span></span>
+          </div>
+
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">默认根域名</label>
@@ -194,26 +332,41 @@ onMounted(load)
             </div>
           </div>
 
-          <div class="flex items-center gap-3 pt-2">
+          <div class="flex items-center gap-3 pt-1">
             <button type="submit" class="btn-primary">保存设置</button>
             <span v-if="savedMsg" class="text-[0.9375rem] text-[#0d7a4e]">{{ savedMsg }}</span>
             <span v-if="saveErr" class="text-[0.9375rem] text-[#b42318]">{{ saveErr }}</span>
           </div>
         </form>
 
-        <div v-if="fingerprint" class="pt-5 border-t border-[#e2e8f0]">
-          <div class="flex items-center justify-between mb-1.5">
+        <div v-if="fingerprint" class="pt-5 border-t border-[#e2e8f0] space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="text-[0.9375rem] font-medium text-[#475569]">隧道通信证书指纹（SHA-256 固定校验）</span>
-            <button
-              @click="copyFP"
-              class="inline-flex items-center gap-1.5 text-[0.9375rem] font-medium text-[#0f52ba] hover:text-[#0a3f94] cursor-pointer ui-transition"
-            >
-              <Check v-if="copied" class="w-3.5 h-3.5" />
-              <Copy v-else class="w-3.5 h-3.5" />
-              <span>{{ copied ? '已复制' : '复制' }}</span>
-            </button>
+            <div class="flex items-center gap-3">
+              <button
+                type="button"
+                @click="certConfirmOpen = true"
+                :disabled="!certManaged || certRotating"
+                class="inline-flex items-center gap-1.5 text-[0.9375rem] font-medium text-[#a15c07] hover:text-[#7c4605] disabled:opacity-45 cursor-pointer ui-transition"
+                :title="certManaged ? '重新生成隧道 TLS 证书并更新指纹' : '外部指定的证书无法在网页端轮换'"
+              >
+                <ShieldAlert class="w-3.5 h-3.5" />
+                <span>{{ certRotating ? '轮换中...' : '轮换证书' }}</span>
+              </button>
+              <button
+                type="button"
+                @click="copyFP"
+                class="inline-flex items-center gap-1.5 text-[0.9375rem] font-medium text-[#0f52ba] hover:text-[#0a3f94] cursor-pointer ui-transition"
+              >
+                <Check v-if="copied" class="w-3.5 h-3.5" />
+                <Copy v-else class="w-3.5 h-3.5" />
+                <span>{{ copied ? '已复制' : '复制' }}</span>
+              </button>
+            </div>
           </div>
           <pre class="font-mono text-[0.9375rem] bg-[#f5f7fa] border border-[#e2e8f0] rounded-lg p-3.5 overflow-x-auto text-[#0f172a]">{{ fingerprint }}</pre>
+          <p v-if="certMsg" class="text-[0.9375rem] text-[#0d7a4e]">{{ certMsg }}</p>
+          <p v-if="certErr" class="text-[0.9375rem] text-[#b42318]">{{ certErr }}</p>
         </div>
       </section>
 
@@ -365,6 +518,16 @@ onMounted(load)
       <p v-if="dbMsg" class="text-[0.9375rem] text-[#0d7a4e]">{{ dbMsg }}</p>
       <p v-if="dbErr" class="text-[0.9375rem] text-[#b42318]">{{ dbErr }}</p>
     </section>
+
+    <ConfirmModal
+      v-if="certConfirmOpen"
+      title="轮换隧道通信证书"
+      message="确定重新生成隧道 TLS 证书吗？生成后将立即启用新证书与指纹（无需重启服务端），使用旧指纹的客户端在重连或新连接时将无法通过校验，需同步更新客户端指纹。"
+      confirm-label="确认轮换"
+      danger
+      @confirm="rotateCert"
+      @cancel="certConfirmOpen = false"
+    />
 
     <ConfirmModal
       v-if="cleanupConfirmOpen"

@@ -39,17 +39,34 @@ type sessionInfo struct {
 }
 
 type Server struct {
-	st          *store.Store
-	hub         *hub.Hub
-	proxy       *proxy.Proxy
-	inspector   *inspector.Inspector
-	defaults    store.Settings
-	fingerprint string
-	loginGuard  *loginGuard
-	nonces      *protocol.NonceCache
+	st             *store.Store
+	hub            *hub.Hub
+	proxy          *proxy.Proxy
+	inspector      *inspector.Inspector
+	defaults       store.Settings
+	fingerprint    string
+	getFingerprint func() string
+	certManaged    bool
+	rotateCert     func() (string, error)
+	loginGuard     *loginGuard
+	nonces         *protocol.NonceCache
 
 	mu       sync.RWMutex
 	sessions map[string]sessionInfo
+}
+
+// SetCertController wires dynamic certificate fingerprint lookup and rotation hooks.
+func (s *Server) SetCertController(getFP func() string, managed bool, rotate func() (string, error)) {
+	s.getFingerprint = getFP
+	s.certManaged = managed
+	s.rotateCert = rotate
+}
+
+func (s *Server) currentFingerprint() string {
+	if s.getFingerprint != nil {
+		return s.getFingerprint()
+	}
+	return s.fingerprint
 }
 
 func New(st *store.Store, h *hub.Hub, p *proxy.Proxy, ins *inspector.Inspector, defaults store.Settings, fingerprint string) *Server {
@@ -114,6 +131,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/system/db/vacuum", s.requireAuth(s.handleDBVacuum))
 	mux.HandleFunc("POST /api/v1/system/db/cleanup", s.requireAuth(s.handleDBCleanup))
 	mux.HandleFunc("POST /api/v1/system/db/backup", s.requireAuth(s.handleDBBackup))
+	mux.HandleFunc("POST /api/v1/system/tunnel-cert/rotate", s.requireAuth(s.handleRotateTunnelCert))
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -619,7 +637,25 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request, _ ses
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"settings":           st,
-		"server_fingerprint": s.fingerprint,
+		"server_fingerprint": s.currentFingerprint(),
+		"cert_managed":       s.certManaged,
+	})
+}
+
+func (s *Server) handleRotateTunnelCert(w http.ResponseWriter, r *http.Request, sess sessionInfo) {
+	if s.rotateCert == nil || !s.certManaged {
+		writeError(w, http.StatusBadRequest, "externally configured TLS certificate cannot be rotated from dashboard")
+		return
+	}
+	fp, err := s.rotateCert()
+	if err != nil {
+		s.audit(r, sess.Username, "system.tunnel_cert_rotate", "certificate", "tunnel", "failed", err.Error())
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.audit(r, sess.Username, "system.tunnel_cert_rotate", "certificate", "tunnel", "success", "轮换隧道通信证书，新指纹："+fp[:16]+"...")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"server_fingerprint": fp,
 	})
 }
 
@@ -832,8 +868,8 @@ func (s *Server) buildAgentCommands(st store.Settings, token, name string) map[s
 		edgeBase = "http://127.0.0.1:8000"
 	}
 	pinFlag := ""
-	if s.fingerprint != "" {
-		pinFlag = fmt.Sprintf(" --server-fingerprint %s", s.fingerprint)
+	if fp := s.currentFingerprint(); fp != "" {
+		pinFlag = fmt.Sprintf(" --server-fingerprint %s", fp)
 	}
 	cli := fmt.Sprintf("qingzhou-agent run --server %s --token %s%s", addr, token, pinFlag)
 	dlLinuxAmd64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/linux-amd64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", edgeBase, cli)

@@ -67,6 +67,7 @@ function actionLabel(action: string): string {
     'system.db_vacuum': '数据库优化压缩',
     'system.db_cleanup': '清理历史数据',
     'system.db_backup': '导出数据库备份',
+    'system.tunnel_cert_rotate': '轮换隧道通信证书',
   }
   return map[action] ?? action
 }

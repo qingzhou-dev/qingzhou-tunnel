@@ -64,6 +64,7 @@ function localizeErrorMessage(raw: string | undefined, status: number): string {
     'invalid rule payload': '路由配置格式无效',
     'hostname and service_url are required': '公网域名与内网目标地址不能为空',
     'select at least one cleanup target': '请至少选择一项需要清理的历史数据',
+    'externally configured TLS certificate cannot be rotated from dashboard': '当前使用的是外部指定证书，请手动替换证书文件后重启服务',
   }
   return map[raw] ?? raw
 }
@@ -163,11 +164,15 @@ export const api = {
     request<{ ok: boolean }>(`/api/v1/rules/${id}`, { method: 'DELETE' }),
 
   getSettings: () =>
-    request<{ settings: Settings; server_fingerprint: string }>('/api/v1/settings'),
+    request<{ settings: Settings; server_fingerprint: string; cert_managed: boolean }>('/api/v1/settings'),
   saveSettings: (settings: Settings) =>
     request<{ settings: Settings }>('/api/v1/settings', {
       method: 'PATCH',
       body: JSON.stringify(settings),
+    }),
+  rotateTunnelCert: () =>
+    request<{ server_fingerprint: string }>('/api/v1/system/tunnel-cert/rotate', {
+      method: 'POST',
     }),
 
   inspectorLogs: (limit = 150, tunnelId = '', hostname = '') => {

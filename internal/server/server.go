@@ -54,6 +54,14 @@ type Server struct {
 	api       *api.Server
 	acmeMgr   *acme.Manager
 	edgeTLS   *tls.Config
+	tunnelTLS *tls.Config
+
+	certMu      sync.RWMutex
+	tunnelCert  tls.Certificate
+	fingerprint string
+	certManaged bool
+	certPath    string
+	keyPath     string
 }
 
 func New(cfg Config) (*Server, error) {
@@ -82,9 +90,11 @@ func New(cfg Config) (*Server, error) {
 	// Persistent TLS certificate for the 7844 dual-stack tunnel port.
 	tunnelCertPath := cfg.TLSCertPath
 	tunnelKeyPath := cfg.TLSKeyPath
+	certManaged := false
 	if tunnelCertPath == "" || tunnelKeyPath == "" {
 		tunnelCertPath = filepath.Join(cfg.DataDir, "certs", "tunnel.crt")
 		tunnelKeyPath = filepath.Join(cfg.DataDir, "certs", "tunnel.key")
+		certManaged = true
 	}
 	tunnelCert, fingerprint, err := transport.LoadOrGenerateSelfSigned(tunnelCertPath, tunnelKeyPath, cfg.PanelHost, cfg.BaseDomain)
 	if err != nil {
@@ -112,18 +122,30 @@ func New(cfg Config) (*Server, error) {
 	apiSrv := api.New(st, h, px, ins, defaults, fingerprint)
 
 	s := &Server{
-		cfg:       cfg,
-		logger:    cfg.Logger,
-		st:        st,
-		hub:       h,
-		proxy:     px,
-		inspector: ins,
-		api:       apiSrv,
-		edgeTLS: &tls.Config{
-			MinVersion:   tls.VersionTLS13,
-			Certificates: []tls.Certificate{tunnelCert},
+		cfg:         cfg,
+		logger:      cfg.Logger,
+		st:          st,
+		hub:         h,
+		proxy:       px,
+		inspector:   ins,
+		api:         apiSrv,
+		tunnelCert:  tunnelCert,
+		fingerprint: fingerprint,
+		certManaged: certManaged,
+		certPath:    tunnelCertPath,
+		keyPath:     tunnelKeyPath,
+	}
+	s.tunnelTLS = &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			s.certMu.RLock()
+			defer s.certMu.RUnlock()
+			c := s.tunnelCert
+			return &c, nil
 		},
 	}
+	s.edgeTLS = s.tunnelTLS
+	apiSrv.SetCertController(s.GetFingerprint, s.certManaged, s.RotateTunnelCert)
 
 	if cfg.TLSMode == "auto" {
 		s.acmeMgr = acme.New(cfg.DataDir, cfg.ACMEEmail, func(ctx context.Context, host string) (bool, error) {
@@ -149,6 +171,31 @@ func New(cfg Config) (*Server, error) {
 
 	cfg.Logger.Info("tunnel tls ready", "fingerprint_sha256", fingerprint)
 	return s, nil
+}
+
+// GetFingerprint returns the active SHA-256 fingerprint of the tunnel TLS certificate.
+func (s *Server) GetFingerprint() string {
+	s.certMu.RLock()
+	defer s.certMu.RUnlock()
+	return s.fingerprint
+}
+
+// RotateTunnelCert generates a fresh auto-managed self-signed tunnel certificate,
+// persists it to disk, and hot-swaps it for new QUIC/TLS-yamux handshakes.
+func (s *Server) RotateTunnelCert() (string, error) {
+	if !s.certManaged {
+		return "", errors.New("externally configured TLS certificate cannot be rotated from dashboard")
+	}
+	cert, fp, err := transport.RegenerateSelfSigned(s.certPath, s.keyPath, s.cfg.PanelHost, s.cfg.BaseDomain)
+	if err != nil {
+		return "", err
+	}
+	s.certMu.Lock()
+	s.tunnelCert = cert
+	s.fingerprint = fp
+	s.certMu.Unlock()
+	s.logger.Info("tunnel tls certificate rotated", "fingerprint_sha256", fp)
+	return fp, nil
 }
 
 func (s *Server) Run(ctx context.Context) error {
@@ -181,11 +228,11 @@ func (s *Server) Run(ctx context.Context) error {
 	}()
 
 	// Dual-stack Tunnel listeners: QUIC (UDP) + TLS+yamux (TCP) on the same port.
-	quicLn, err := transport.ListenQUIC(s.cfg.TunnelAddr, s.edgeTLS)
+	quicLn, err := transport.ListenQUIC(s.cfg.TunnelAddr, s.tunnelTLS)
 	if err != nil {
 		return err
 	}
-	yamuxLn, err := transport.ListenTLSYamux(s.cfg.TunnelAddr, s.edgeTLS)
+	yamuxLn, err := transport.ListenTLSYamux(s.cfg.TunnelAddr, s.tunnelTLS)
 	if err != nil {
 		_ = quicLn.Close()
 		return err

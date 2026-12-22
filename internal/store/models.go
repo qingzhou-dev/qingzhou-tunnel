@@ -24,13 +24,17 @@ type Tunnel struct {
 	TransportMode string     `json:"transport_mode"`
 	ClientVersion string     `json:"client_version"`
 	ClientHost    string     `json:"client_host"`
-	RemoteIP      string     `json:"remote_ip"`
-	LastSeenAt    *time.Time `json:"last_seen_at,omitempty"`
-	RuleCount     int        `json:"rule_count"`
-	RTTMs         int64      `json:"rtt_ms"`
-	ActiveStreams int64      `json:"active_streams"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
+	RemoteIP           string     `json:"remote_ip"`
+	LastSeenAt         *time.Time `json:"last_seen_at,omitempty"`
+	RuleCount          int        `json:"rule_count"`
+	RTTMs              int64      `json:"rtt_ms"`
+	ActiveStreams      int64      `json:"active_streams"`
+	BytesIn24h         int64      `json:"bytes_in_24h"`
+	BytesOut24h        int64      `json:"bytes_out_24h"`
+	LatestAgentVersion string     `json:"latest_agent_version,omitempty"`
+	UpdateAvailable    bool       `json:"update_available"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 }
 
 type AccessPolicy struct {

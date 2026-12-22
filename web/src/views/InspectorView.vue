@@ -28,28 +28,22 @@ const filtered = computed(() =>
 )
 
 function statusClass(code: number) {
-  if (code === 101) return 'bg-[#eef4ff] text-[#0f52ba]'
+  if (code === 101) return 'bg-[#eff6ff] text-[#0051c3]'
   if (code >= 500) return 'bg-[#fef3f2] text-[#b42318]'
-  if (code >= 400) return 'bg-[#fffbeb] text-[#a15c07]'
-  return 'bg-[#ecfdf5] text-[#0d7a4e]'
+  if (code >= 400) return 'bg-[#fef3c7] text-[#b45309]'
+  return 'bg-[#dcfce7] text-[#15803d]'
 }
 
 function fmtTime(iso: string) {
-  const d = new Date(iso)
-  return d.toLocaleTimeString('zh-CN', { hour12: false })
+  return new Date(iso).toLocaleTimeString('zh-CN', { hour12: false })
 }
 
 async function init() {
   const res = await api.inspectorLogs(150)
   logs.value = res.logs
-
   source = new EventSource('/api/v1/inspector/stream', { withCredentials: true })
-  source.onopen = () => {
-    connected.value = true
-  }
-  source.onerror = () => {
-    connected.value = false
-  }
+  source.onopen = () => (connected.value = true)
+  source.onerror = () => (connected.value = false)
   source.onmessage = (ev) => {
     if (paused.value) return
     try {
@@ -59,7 +53,7 @@ async function init() {
         if (logs.value.length > 300) logs.value.pop()
       }
     } catch {
-      // ignore malformed frames
+      // ignore
     }
   }
 }
@@ -69,100 +63,92 @@ onBeforeUnmount(() => source?.close())
 </script>
 
 <template>
-  <div class="space-y-6 2xl:space-y-8">
-    <div class="flex flex-wrap items-end justify-between gap-4">
-      <div>
-        <h1 class="text-[1.85rem] font-semibold tracking-[-0.025em] text-[#0f172a]">实时请求</h1>
-        <p class="text-[1rem] text-[#475569] mt-1">
-          通过实时事件流观察经由隧道转发的网页（HTTP/WebSocket）与端口（TCP/SSH）请求
-          <span class="text-[#64748b]">· {{ paused ? '已暂停接收' : connected ? '实时流已连接' : '连接中' }}</span>
-        </p>
+  <div class="min-h-screen flex flex-col">
+    <header class="sticky top-14 md:top-0 z-10 bg-white border-b border-[#e5e5e5] px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <h1 class="text-[15px] font-semibold text-[#1d1d1f]">实时日志</h1>
+        <span class="hidden sm:inline text-[13px] text-[#737373]">
+          {{ paused ? '已暂停' : connected ? 'SSE 已连接' : '连接中...' }}
+        </span>
       </div>
-      <div class="flex items-center gap-2.5">
+      <div class="flex items-center gap-2">
         <button @click="paused = !paused" class="btn-secondary">
-          <Play v-if="paused" class="w-4 h-4" />
-          <Pause v-else class="w-4 h-4" />
-          <span>{{ paused ? '继续接收' : '暂停' }}</span>
+          <Play v-if="paused" class="w-3.5 h-3.5" />
+          <Pause v-else class="w-3.5 h-3.5" />
+          <span>{{ paused ? '继续' : '暂停' }}</span>
         </button>
         <button @click="logs = []" class="btn-secondary">
-          <Trash2 class="w-4 h-4" />
+          <Trash2 class="w-3.5 h-3.5" />
           <span>清空</span>
         </button>
       </div>
-    </div>
+    </header>
 
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <input
-        v-model="keyword"
-        aria-label="过滤请求"
-        placeholder="按域名、路径或隧道名过滤..."
-        class="input-base max-w-sm"
-      />
-      <div
-        role="tablist"
-        aria-label="请求状态筛选"
-        class="inline-flex items-center bg-white border border-[#e2e8f0] rounded-lg p-1"
-      >
-        <button
-          v-for="opt in [
-            { k: 'all', label: '全部请求' },
-            { k: 'err', label: '仅异常请求' },
-            { k: 'tcp', label: '仅端口穿透' },
-          ]"
-          :key="opt.k"
-          role="tab"
-          :aria-selected="statusFilter === opt.k"
-          @click="statusFilter = opt.k as 'all' | 'err' | 'tcp'"
-          class="px-3.5 py-1.5 rounded-md text-[0.9375rem] font-medium cursor-pointer ui-transition"
-          :class="
-            statusFilter === opt.k
-              ? 'bg-[#eef4ff] text-[#0f52ba]'
-              : 'text-[#475569] hover:text-[#0f172a]'
-          "
-        >
-          {{ opt.label }}
-        </button>
+    <div class="p-4 sm:p-6 max-w-[1440px] w-full mx-auto space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <input v-model="keyword" placeholder="按域名、路径或隧道名过滤..." class="input-base max-w-xs" />
+        <div role="tablist" class="inline-flex items-center gap-0.5 bg-white border border-[#e5e5e5] rounded-[7px] p-0.5">
+          <button
+            v-for="opt in [
+              { k: 'all', label: '全部' },
+              { k: 'err', label: '仅异常' },
+              { k: 'tcp', label: 'TCP/SSH' },
+            ]"
+            :key="opt.k"
+            role="tab"
+            :aria-selected="statusFilter === opt.k"
+            @click="statusFilter = opt.k as 'all' | 'err' | 'tcp'"
+            class="px-3 py-1 rounded-[5px] text-[12.5px] font-medium cursor-pointer ui-transition"
+            :class="statusFilter === opt.k ? 'bg-[#f4f4f5] text-[#1d1d1f]' : 'text-[#595959] hover:text-[#1d1d1f]'"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
       </div>
-    </div>
 
-    <section class="bg-white border border-[#e2e8f0] rounded-xl overflow-hidden">
-      <div class="overflow-x-auto">
-        <table class="w-full text-left border-collapse">
-          <thead>
-            <tr class="bg-[#f5f7fa] text-[0.9375rem] text-[#475569] border-b border-[#e2e8f0] whitespace-nowrap">
-              <th class="py-3.5 px-4 font-medium">时间</th>
-              <th class="py-3.5 px-3 font-medium">状态</th>
-              <th class="py-3.5 px-3 font-medium">方法</th>
-              <th class="py-3.5 px-4 font-medium">主机名与路径</th>
-              <th class="py-3.5 px-3 font-medium">隧道</th>
-              <th class="py-3.5 px-3 font-medium">耗时</th>
-              <th class="py-3.5 px-3 font-medium">流量</th>
-              <th class="py-3.5 px-4 font-medium">来源 IP</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-[#e2e8f0] text-[1rem]">
-            <tr v-if="!filtered.length">
-              <td colspan="8" class="py-14 text-center text-[#64748b]">等待流量进入隧道...</td>
-            </tr>
-            <tr v-for="l in filtered" :key="l.id" class="hover:bg-[#f5f7fa]/70 ui-transition">
-              <td class="py-3 px-4 font-mono text-[0.9375rem] text-[#64748b] tabular-nums whitespace-nowrap">{{ fmtTime(l.timestamp) }}</td>
-              <td class="py-3 px-3 whitespace-nowrap">
-                <span class="inline-flex px-2 py-0.5 rounded font-mono text-[0.9375rem] font-medium tabular-nums" :class="statusClass(l.status)">
-                  {{ l.status }}
-                </span>
-              </td>
-              <td class="py-3 px-3 font-mono text-[0.9375rem] font-medium text-[#0f172a] whitespace-nowrap">{{ l.method }}</td>
-              <td class="py-3 px-4 font-mono text-[0.9375rem] text-[#0f172a] max-w-md xl:max-w-xl truncate" :title="`${l.hostname}${l.path}`">
-                <span class="text-[#475569]">{{ l.hostname }}</span>{{ l.path }}
-              </td>
-              <td class="py-3 px-3 text-[#475569] whitespace-nowrap">{{ l.tunnel_name }}</td>
-              <td class="py-3 px-3 tabular-nums text-[0.9375rem] text-[#475569] whitespace-nowrap">{{ l.latency_ms }} 毫秒</td>
-              <td class="py-3 px-3 tabular-nums text-[0.9375rem] text-[#475569] whitespace-nowrap">{{ formatBytes(l.bytes_out) }}</td>
-              <td class="py-3 px-4 font-mono text-[0.9375rem] text-[#475569] whitespace-nowrap">{{ l.client_ip }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+      <section class="cf-card overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-[#fafafa] text-[12.5px] text-[#595959] border-b border-[#e5e5e5] whitespace-nowrap">
+                <th class="py-2.5 px-4 font-medium">时间</th>
+                <th class="py-2.5 px-3 font-medium">状态</th>
+                <th class="py-2.5 px-3 font-medium">方法</th>
+                <th class="py-2.5 px-4 font-medium">主机名与路径</th>
+                <th class="py-2.5 px-3 font-medium">隧道</th>
+                <th class="py-2.5 px-3 font-medium">耗时</th>
+                <th class="py-2.5 px-3 font-medium">流量</th>
+                <th class="py-2.5 px-4 font-medium">来源 IP</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[#e5e5e5] text-[13px]">
+              <tr v-if="!filtered.length">
+                <td colspan="8" class="py-14 text-center text-[#737373]">等待流量进入隧道...</td>
+              </tr>
+              <tr v-for="l in filtered" :key="l.id" class="hover:bg-[#fafafa]">
+                <td class="py-2.5 px-4 font-mono text-[12px] text-[#737373] tabular-nums whitespace-nowrap">{{ fmtTime(l.timestamp) }}</td>
+                <td class="py-2.5 px-3 whitespace-nowrap">
+                  <span class="inline-flex px-2 py-0.5 rounded font-mono text-[12px] font-medium tabular-nums" :class="statusClass(l.status)">
+                    {{ l.status }}
+                  </span>
+                </td>
+                <td class="py-2.5 px-3 font-mono text-[12px] font-medium text-[#1d1d1f] whitespace-nowrap">{{ l.method }}</td>
+                <td class="py-2.5 px-4 font-mono text-[12px] text-[#1d1d1f] max-w-md xl:max-w-xl truncate">
+                  <span class="text-[#595959]">{{ l.hostname }}</span>{{ l.path }}
+                </td>
+                <td class="py-2.5 px-3 whitespace-nowrap">
+                  <router-link :to="`/tunnels/${l.tunnel_id}`" class="text-[#0051c3] hover:underline">
+                    {{ l.tunnel_name }}
+                  </router-link>
+                </td>
+                <td class="py-2.5 px-3 tabular-nums text-[#595959] whitespace-nowrap">{{ l.latency_ms }} ms</td>
+                <td class="py-2.5 px-3 tabular-nums text-[#595959] whitespace-nowrap">{{ formatBytes(l.bytes_out) }}</td>
+                <td class="py-2.5 px-4 font-mono text-[12px] text-[#595959] whitespace-nowrap">{{ l.client_ip }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
   </div>
 </template>

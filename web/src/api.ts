@@ -123,11 +123,17 @@ export const api = {
       body: JSON.stringify({ old_password, new_password }),
     }),
 
-  dashboardStats: () => request<DashboardStats>('/api/v1/dashboard/stats'),
-  dashboardTimeseries: (minutes = 60) =>
-    request<{ points: TrafficPoint[] }>(`/api/v1/dashboard/timeseries?minutes=${minutes}`),
+  dashboardStats: (minutes = 60) =>
+    request<DashboardStats>(`/api/v1/dashboard/stats?minutes=${minutes}`),
+  dashboardTimeseries: (minutes = 60, tunnelId = '') => {
+    const q = new URLSearchParams({ minutes: String(minutes) })
+    if (tunnelId) q.set('tunnel_id', tunnelId)
+    return request<{ points: TrafficPoint[] }>(`/api/v1/dashboard/timeseries?${q.toString()}`)
+  },
 
-  listTunnels: () => request<{ tunnels: Tunnel[] }>('/api/v1/tunnels'),
+  listTunnels: (minutes = 1440) =>
+    request<{ tunnels: Tunnel[] }>(`/api/v1/tunnels?minutes=${minutes}`),
+  getTunnel: (id: string) => request<{ tunnel: Tunnel }>(`/api/v1/tunnels/${id}`),
   createTunnel: (name: string, description: string) =>
     request<{ tunnel: Tunnel; token: string; commands: AgentCommands }>('/api/v1/tunnels', {
       method: 'POST',
@@ -140,6 +146,10 @@ export const api = {
     }),
   deleteTunnel: (id: string) =>
     request<{ ok: boolean }>(`/api/v1/tunnels/${id}`, { method: 'DELETE' }),
+  getTunnelToken: (id: string) =>
+    request<{ tunnel: Tunnel; token: string; token_available: boolean; commands?: AgentCommands }>(
+      `/api/v1/tunnels/${id}/token`,
+    ),
   rotateToken: (id: string) =>
     request<{ tunnel: Tunnel; token: string; commands: AgentCommands }>(
       `/api/v1/tunnels/${id}/rotate-token`,
@@ -190,7 +200,13 @@ export const api = {
   },
 
   agentDownloads: () =>
-    request<{ edge_url: string; platforms: AgentPlatformStatus[] }>('/api/v1/system/agent-downloads'),
+    request<{
+      edge_url: string
+      version: string
+      commit: string
+      build_time?: string
+      platforms: AgentPlatformStatus[]
+    }>('/api/v1/system/agent-downloads'),
 
   dbStats: () => request<DBStats>('/api/v1/system/db'),
   dbMigrate: () => request<MigrateResult>('/api/v1/system/db/migrate', { method: 'POST' }),

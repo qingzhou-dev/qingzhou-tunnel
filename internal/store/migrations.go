@@ -105,6 +105,13 @@ var ddlMigrations = []ddlMigration{
 			`CREATE INDEX IF NOT EXISTS idx_traffic_minute ON traffic_metrics_1m(ts_minute);`,
 		},
 	},
+	{
+		Version: 4,
+		Name:    "隧道表新增可随时复制的令牌字段（token_plain）",
+		Stmts: []string{
+			`ALTER TABLE tunnels ADD COLUMN token_plain TEXT NOT NULL DEFAULT '';`,
+		},
+	},
 }
 
 func LatestSchemaVersion() int {

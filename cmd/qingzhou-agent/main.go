@@ -11,10 +11,9 @@ import (
 	"syscall"
 
 	"github.com/qingzhou/qingzhou-tunnel/internal/agent"
+	"github.com/qingzhou/qingzhou-tunnel/internal/buildinfo"
 	"github.com/qingzhou/qingzhou-tunnel/internal/protocol"
 )
-
-var version = "0.1.0"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -44,7 +43,7 @@ func main() {
 			TransportMode:     protocol.TransportMode(*mode),
 			Insecure:          *insecure,
 			ServerFingerprint: *fingerprint,
-			Version:           version,
+			Version:           buildinfo.Normalize(buildinfo.Version),
 			AllowCIDRs:        splitCSV(*allowCIDR),
 			DenyCIDRs:         splitCSV(*denyCIDR),
 			Logger:            logger,
@@ -90,8 +89,24 @@ func main() {
 			os.Exit(1)
 		}
 
+	case "upgrade":
+		fs := flag.NewFlagSet("upgrade", flag.ExitOnError)
+		edge := fs.String("edge", os.Getenv("QZ_EDGE"), "Public edge URL (e.g. https://tunnel.example.com)")
+		force := fs.Bool("force", false, "Reinstall even if already on the latest version")
+		insecure := fs.Bool("insecure", false, "Skip TLS verification on edge HTTPS endpoint")
+		_ = fs.Parse(os.Args[2:])
+
+		if err := agent.RunUpgrade(ctx, agent.UpgradeConfig{
+			EdgeURL:  *edge,
+			Force:    *force,
+			Insecure: *insecure,
+		}); err != nil {
+			logger.Error("agent upgrade failed", "err", err)
+			os.Exit(1)
+		}
+
 	case "version", "-v", "--version":
-		fmt.Printf("qingzhou-agent %s\n", version)
+		fmt.Printf("%s\n", buildinfo.FormatBanner("qingzhou-agent"))
 
 	default:
 		printUsage()
@@ -105,6 +120,7 @@ func printUsage() {
 Usage:
   qingzhou-agent run --server <host:port> --token <token> [--transport auto|quic|tls-yamux] [--server-fingerprint <sha256>]
   qingzhou-agent access tcp --edge <url> --hostname <host> [--listen 127.0.0.1:2222 | --stdio]
+  qingzhou-agent upgrade --edge <url> [--force] [--insecure]
   qingzhou-agent version`)
 }
 

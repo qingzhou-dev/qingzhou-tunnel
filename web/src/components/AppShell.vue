@@ -3,11 +3,14 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Activity,
-  GitBranch,
+  ChevronDown,
   Globe,
   LayoutDashboard,
   LogOut,
   Menu,
+  Network,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   ShieldCheck,
   X,
@@ -19,20 +22,17 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const mobileOpen = ref(false)
-
-const navItems = [
-  { name: 'dashboard', to: '/', label: '概览', icon: LayoutDashboard },
-  { name: 'tunnels', to: '/tunnels', label: '隧道', icon: GitBranch },
-  { name: 'routes', to: '/routes', label: '域名与路由', icon: Globe },
-  { name: 'inspector', to: '/inspector', label: '实时请求', icon: Activity },
-  { name: 'audit', to: '/audit', label: '审计日志', icon: ShieldCheck },
-  { name: 'settings', to: '/settings', label: '系统设置', icon: Settings },
-]
+const collapsed = ref(false)
+const networkOpen = ref(true)
 
 const userInitial = computed(() => {
   const name = auth.user?.username?.trim()
-  return name ? name[0].toUpperCase() : 'U'
+  return name ? name[0].toUpperCase() : 'A'
 })
+
+const isTunnelActive = computed(
+  () => route.name === 'tunnels' || route.name === 'tunnel-detail',
+)
 
 async function handleLogout() {
   await auth.logout()
@@ -41,71 +41,215 @@ async function handleLogout() {
 </script>
 
 <template>
-  <div class="min-h-screen flex bg-[#f5f7fa] text-[#0f172a]">
-    <!-- Desktop Sidebar -->
-    <aside class="hidden md:flex md:flex-col md:w-64 2xl:w-72 md:fixed md:inset-y-0 bg-white border-r border-[#e2e8f0]">
-      <div class="h-[4.25rem] px-5 flex items-center gap-3 border-b border-[#e2e8f0]">
-        <BrandMark :size="38" />
-        <div class="leading-tight min-w-0">
-          <div class="font-bold text-[1.2rem] tracking-[-0.02em] text-[#0f172a] truncate">轻舟隧道</div>
-          <div class="text-[0.9375rem] text-[#64748b] truncate">内网穿透控制台</div>
+  <div class="min-h-screen flex bg-[#fafafa] text-[#1d1d1f]">
+    <!-- Desktop Sidebar (Cloudflare Zero Trust inspired) -->
+    <aside
+      class="hidden md:flex md:flex-col md:fixed md:inset-y-0 bg-white border-r border-[#e5e5e5] z-20 ui-transition"
+      :class="collapsed ? 'md:w-16' : 'md:w-[232px]'"
+    >
+      <!-- Account / Brand header -->
+      <div
+        class="h-14 px-3.5 flex items-center border-b border-[#e5e5e5] shrink-0"
+        :class="collapsed ? 'justify-center' : 'gap-2.5'"
+      >
+        <BrandMark :size="28" />
+        <div v-if="!collapsed" class="min-w-0 leading-tight">
+          <div class="font-semibold text-[14px] text-[#1d1d1f] truncate">轻舟隧道</div>
+          <div class="text-[12px] text-[#737373] truncate">{{ auth.user?.username || '默认账户' }}</div>
         </div>
       </div>
 
-      <nav class="flex-1 px-3.5 py-4 space-y-1" aria-label="主导航">
-        <router-link
-          v-for="item in navItems"
-          :key="item.name"
-          :to="item.to"
-          class="group relative flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-[1rem] font-medium ui-transition"
-          :class="
-            route.name === item.name
-              ? 'bg-[#eef4ff] text-[#0f52ba]'
-              : 'text-[#475569] hover:bg-[#eef2f6] hover:text-[#0f172a]'
-          "
-        >
-          <span
-            v-if="route.name === item.name"
-            class="absolute left-0 top-2 bottom-2 w-[3px] rounded-r bg-[#0f52ba]"
-          ></span>
-          <component :is="item.icon" class="w-[1.125rem] h-[1.125rem] shrink-0" />
-          <span>{{ item.label }}</span>
-        </router-link>
-      </nav>
-
-      <div class="p-4 border-t border-[#e2e8f0] flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <div
-            class="w-9 h-9 rounded-full bg-[#eef4ff] text-[#0f52ba] font-semibold text-[0.9375rem] flex items-center justify-center shrink-0"
+      <!-- Navigation Groups -->
+      <nav class="flex-1 overflow-y-auto px-2.5 py-3 space-y-4" aria-label="主导航">
+        <!-- Top Overview -->
+        <div class="space-y-0.5">
+          <router-link
+            to="/"
+            class="flex items-center gap-2.5 px-2.5 py-1.5 rounded-[7px] text-[13.5px] font-medium ui-transition"
+            :class="[
+              route.name === 'dashboard'
+                ? 'bg-[#f0f0f2] text-[#1d1d1f]'
+                : 'text-[#595959] hover:bg-[#f4f4f5] hover:text-[#1d1d1f]',
+              collapsed ? 'justify-center' : '',
+            ]"
+            title="概览"
           >
-            {{ userInitial }}
+            <LayoutDashboard class="w-[16px] h-[16px] shrink-0" />
+            <span v-if="!collapsed">概览</span>
+          </router-link>
+        </div>
+
+        <!-- Protection & Connectivity Group -->
+        <div>
+          <div v-if="!collapsed" class="px-2.5 mb-1.5 text-[11.5px] font-medium text-[#737373]">
+            保护与连接
           </div>
-          <div class="min-w-0">
-            <div class="text-[1rem] font-medium text-[#0f172a] truncate">{{ auth.user?.username }}</div>
-            <div class="text-[0.9375rem] text-[#64748b]">管理员</div>
+
+          <!-- Collapsible Networking section (like Cloudflare 联网) -->
+          <div v-if="!collapsed">
+            <button
+              type="button"
+              @click="networkOpen = !networkOpen"
+              class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[7px] text-[13.5px] font-medium text-[#595959] hover:bg-[#f4f4f5] hover:text-[#1d1d1f] cursor-pointer ui-transition"
+            >
+              <span class="flex items-center gap-2.5">
+                <Network class="w-[16px] h-[16px] shrink-0" />
+                <span>联网</span>
+              </span>
+              <ChevronDown
+                class="w-3.5 h-3.5 text-[#737373] ui-transition"
+                :class="networkOpen ? 'rotate-0' : '-rotate-90'"
+              />
+            </button>
+
+            <div v-show="networkOpen" class="mt-0.5 ml-3 pl-3 border-l border-[#e5e5e5] space-y-0.5">
+              <router-link
+                to="/tunnels"
+                class="flex items-center justify-between px-2.5 py-1.5 rounded-[7px] text-[13.5px] ui-transition"
+                :class="
+                  isTunnelActive
+                    ? 'bg-[#f0f0f2] text-[#1d1d1f] font-medium'
+                    : 'text-[#595959] hover:bg-[#f4f4f5] hover:text-[#1d1d1f]'
+                "
+              >
+                <span>Tunnels</span>
+              </router-link>
+              <router-link
+                to="/routes"
+                class="flex items-center justify-between px-2.5 py-1.5 rounded-[7px] text-[13.5px] ui-transition"
+                :class="
+                  route.name === 'routes'
+                    ? 'bg-[#f0f0f2] text-[#1d1d1f] font-medium'
+                    : 'text-[#595959] hover:bg-[#f4f4f5] hover:text-[#1d1d1f]'
+                "
+              >
+                <span>路由</span>
+              </router-link>
+              <router-link
+                to="/inspector"
+                class="flex items-center justify-between px-2.5 py-1.5 rounded-[7px] text-[13.5px] ui-transition"
+                :class="
+                  route.name === 'inspector'
+                    ? 'bg-[#f0f0f2] text-[#1d1d1f] font-medium'
+                    : 'text-[#595959] hover:bg-[#f4f4f5] hover:text-[#1d1d1f]'
+                "
+              >
+                <span>实时日志</span>
+              </router-link>
+            </div>
+          </div>
+
+          <!-- Collapsed icons fallback -->
+          <div v-else class="space-y-0.5">
+            <router-link
+              to="/tunnels"
+              class="flex items-center justify-center p-2 rounded-[7px] ui-transition"
+              :class="isTunnelActive ? 'bg-[#f0f0f2] text-[#1d1d1f]' : 'text-[#595959] hover:bg-[#f4f4f5]'"
+              title="Tunnels"
+            >
+              <Network class="w-[16px] h-[16px]" />
+            </router-link>
+            <router-link
+              to="/routes"
+              class="flex items-center justify-center p-2 rounded-[7px] ui-transition"
+              :class="route.name === 'routes' ? 'bg-[#f0f0f2] text-[#1d1d1f]' : 'text-[#595959] hover:bg-[#f4f4f5]'"
+              title="路由"
+            >
+              <Globe class="w-[16px] h-[16px]" />
+            </router-link>
+            <router-link
+              to="/inspector"
+              class="flex items-center justify-center p-2 rounded-[7px] ui-transition"
+              :class="route.name === 'inspector' ? 'bg-[#f0f0f2] text-[#1d1d1f]' : 'text-[#595959] hover:bg-[#f4f4f5]'"
+              title="实时日志"
+            >
+              <Activity class="w-[16px] h-[16px]" />
+            </router-link>
           </div>
         </div>
-        <button
-          @click="handleLogout"
-          class="p-2 rounded-lg text-[#475569] hover:bg-[#eef2f6] hover:text-[#0f172a] cursor-pointer ui-transition"
-          title="退出登录"
-          aria-label="退出登录"
+
+        <!-- Management Group -->
+        <div class="space-y-0.5">
+          <div v-if="!collapsed" class="px-2.5 mb-1.5 text-[11.5px] font-medium text-[#737373]">
+            安全与系统
+          </div>
+          <router-link
+            to="/audit"
+            class="flex items-center gap-2.5 px-2.5 py-1.5 rounded-[7px] text-[13.5px] font-medium ui-transition"
+            :class="[
+              route.name === 'audit'
+                ? 'bg-[#f0f0f2] text-[#1d1d1f]'
+                : 'text-[#595959] hover:bg-[#f4f4f5] hover:text-[#1d1d1f]',
+              collapsed ? 'justify-center' : '',
+            ]"
+            title="审计日志"
+          >
+            <ShieldCheck class="w-[16px] h-[16px] shrink-0" />
+            <span v-if="!collapsed">审计日志</span>
+          </router-link>
+          <router-link
+            to="/settings"
+            class="flex items-center gap-2.5 px-2.5 py-1.5 rounded-[7px] text-[13.5px] font-medium ui-transition"
+            :class="[
+              route.name === 'settings'
+                ? 'bg-[#f0f0f2] text-[#1d1d1f]'
+                : 'text-[#595959] hover:bg-[#f4f4f5] hover:text-[#1d1d1f]',
+              collapsed ? 'justify-center' : '',
+            ]"
+            title="系统设置"
+          >
+            <Settings class="w-[16px] h-[16px] shrink-0" />
+            <span v-if="!collapsed">系统设置</span>
+          </router-link>
+        </div>
+      </nav>
+
+      <!-- Footer: user + collapse button -->
+      <div class="p-2.5 border-t border-[#e5e5e5] space-y-1 shrink-0">
+        <div
+          v-if="!collapsed"
+          class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[7px]"
         >
-          <LogOut class="w-[1.1rem] h-[1.1rem]" />
+          <div class="flex items-center gap-2 min-w-0">
+            <div class="w-6 h-6 rounded-full bg-[#f0f0f2] text-[#1d1d1f] text-[12px] font-semibold flex items-center justify-center shrink-0">
+              {{ userInitial }}
+            </div>
+            <span class="text-[13px] font-medium text-[#1d1d1f] truncate">{{ auth.user?.username }}</span>
+          </div>
+          <button
+            @click="handleLogout"
+            class="p-1 rounded text-[#737373] hover:bg-[#f4f4f5] hover:text-[#1d1d1f] cursor-pointer ui-transition"
+            title="退出登录"
+            aria-label="退出登录"
+          >
+            <LogOut class="w-3.5 h-3.5" />
+          </button>
+        </div>
+        <button
+          @click="collapsed = !collapsed"
+          class="w-full flex items-center gap-2 px-2 py-1.5 rounded-[7px] text-[12.5px] text-[#737373] hover:bg-[#f4f4f5] hover:text-[#1d1d1f] cursor-pointer ui-transition"
+          :class="collapsed ? 'justify-center' : ''"
+          :title="collapsed ? '展开侧栏' : '收起侧栏'"
+        >
+          <PanelLeftOpen v-if="collapsed" class="w-4 h-4" />
+          <template v-else>
+            <PanelLeftClose class="w-4 h-4" />
+            <span>收起导航</span>
+          </template>
         </button>
       </div>
     </aside>
 
     <!-- Mobile Top Bar -->
-    <header class="md:hidden fixed top-0 inset-x-0 z-30 h-14 bg-white border-b border-[#e2e8f0] px-4 flex items-center justify-between">
+    <header class="md:hidden fixed top-0 inset-x-0 z-30 h-14 bg-white border-b border-[#e5e5e5] px-4 flex items-center justify-between">
       <div class="flex items-center gap-2.5">
-        <BrandMark :size="30" />
-        <span class="font-bold text-[1.14rem] tracking-[-0.02em] text-[#0f172a]">轻舟隧道</span>
+        <BrandMark :size="26" />
+        <span class="font-semibold text-[15px] text-[#1d1d1f]">轻舟隧道</span>
       </div>
       <button
         @click="mobileOpen = !mobileOpen"
         aria-label="打开导航菜单"
-        class="p-2 rounded-lg text-[#475569] hover:bg-[#eef2f6] cursor-pointer ui-transition"
+        class="p-2 rounded-[7px] text-[#595959] hover:bg-[#f4f4f5] cursor-pointer"
       >
         <X v-if="mobileOpen" class="w-5 h-5" />
         <Menu v-else class="w-5 h-5" />
@@ -115,29 +259,32 @@ async function handleLogout() {
     <!-- Mobile Drawer -->
     <div
       v-if="mobileOpen"
-      class="md:hidden fixed inset-0 z-20 bg-slate-950/30 pt-14"
+      class="md:hidden fixed inset-0 z-20 bg-black/25 pt-14"
       @click.self="mobileOpen = false"
     >
-      <nav class="bg-white border-b border-[#e2e8f0] p-3 space-y-1 shadow-lg">
+      <nav class="bg-white border-b border-[#e5e5e5] p-3 space-y-1 shadow-sm">
         <router-link
-          v-for="item in navItems"
-          :key="item.name"
+          v-for="item in [
+            { to: '/', label: '概览', active: route.name === 'dashboard', icon: LayoutDashboard },
+            { to: '/tunnels', label: 'Tunnels', active: isTunnelActive, icon: Network },
+            { to: '/routes', label: '路由', active: route.name === 'routes', icon: Globe },
+            { to: '/inspector', label: '实时日志', active: route.name === 'inspector', icon: Activity },
+            { to: '/audit', label: '审计日志', active: route.name === 'audit', icon: ShieldCheck },
+            { to: '/settings', label: '系统设置', active: route.name === 'settings', icon: Settings },
+          ]"
+          :key="item.to"
           :to="item.to"
           @click="mobileOpen = false"
-          class="flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-[1rem] font-medium ui-transition"
-          :class="
-            route.name === item.name
-              ? 'bg-[#eef4ff] text-[#0f52ba]'
-              : 'text-[#475569] hover:bg-[#eef2f6]'
-          "
+          class="flex items-center gap-2.5 px-3 py-2 rounded-[7px] text-[14px] font-medium"
+          :class="item.active ? 'bg-[#f0f0f2] text-[#1d1d1f]' : 'text-[#595959]'"
         >
           <component :is="item.icon" class="w-4 h-4" />
           <span>{{ item.label }}</span>
         </router-link>
-        <div class="pt-2 mt-2 border-t border-[#e2e8f0]">
+        <div class="pt-2 mt-2 border-t border-[#e5e5e5]">
           <button
             @click="handleLogout"
-            class="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-[1rem] font-medium text-[#b42318] hover:bg-[#fef3f2] cursor-pointer ui-transition"
+            class="w-full flex items-center gap-2.5 px-3 py-2 rounded-[7px] text-[14px] font-medium text-[#b42318]"
           >
             <LogOut class="w-4 h-4" />
             <span>退出登录</span>
@@ -147,10 +294,11 @@ async function handleLogout() {
     </div>
 
     <!-- Main Workspace -->
-    <main class="flex-1 md:pl-64 2xl:pl-72 pt-14 md:pt-0 min-w-0">
-      <div class="w-full max-w-[1680px] mx-auto px-4 sm:px-8 xl:px-10 2xl:px-12 py-6 sm:py-8 2xl:py-10">
-        <router-view />
-      </div>
+    <main
+      class="flex-1 pt-14 md:pt-0 min-w-0 ui-transition"
+      :class="collapsed ? 'md:pl-16' : 'md:pl-[232px]'"
+    >
+      <router-view />
     </main>
   </div>
 </template>

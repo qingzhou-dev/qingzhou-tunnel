@@ -18,6 +18,10 @@ export interface Tunnel {
   rule_count: number
   rtt_ms: number
   active_streams: number
+  bytes_in_24h?: number
+  bytes_out_24h?: number
+  latest_agent_version?: string
+  update_available?: boolean
   created_at: string
   updated_at: string
 }
@@ -40,6 +44,7 @@ export interface AgentPlatformStatus {
   filename: string
   available: boolean
   size_bytes: number
+  sha256?: string
   download_path: string
 }
 

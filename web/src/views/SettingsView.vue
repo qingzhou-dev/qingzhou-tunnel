@@ -252,14 +252,17 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="space-y-6 2xl:space-y-8">
-    <div>
-      <h1 class="text-[1.85rem] font-semibold tracking-[-0.025em] text-[#0f172a]">系统设置</h1>
-      <p class="text-[1rem] text-[#475569] mt-1">配置公网隧道接入地址、通信证书指纹、管理员安全选项与数据库维护</p>
-    </div>
+  <div class="min-h-screen flex flex-col">
+    <header class="sticky top-14 md:top-0 z-10 bg-white border-b border-[#e5e5e5] px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <h1 class="text-[15px] font-semibold text-[#1d1d1f]">系统设置</h1>
+        <span class="hidden sm:inline text-[13px] text-[#737373]">公网接入、隧道证书指纹、管理员密码与数据库维护</span>
+      </div>
+    </header>
 
-    <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-      <section class="xl:col-span-7 bg-white border border-[#e2e8f0] rounded-xl p-6 2xl:p-7 space-y-5">
+    <div class="p-4 sm:p-6 max-w-[1440px] w-full mx-auto space-y-6">
+    <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+      <section class="xl:col-span-7 bg-white border border-[#e5e5e5] rounded-[10px] p-6 space-y-5">
         <h2 class="text-[1.143rem] font-semibold text-[#0f172a]">公网接入信息</h2>
 
         <form @submit.prevent="save" class="space-y-4">
@@ -538,5 +541,6 @@ onMounted(load)
       @confirm="runCleanup"
       @cancel="cleanupConfirmOpen = false"
     />
+    </div>
   </div>
 </template>

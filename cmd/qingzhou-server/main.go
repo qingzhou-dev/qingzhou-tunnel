@@ -8,10 +8,9 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/qingzhou/qingzhou-tunnel/internal/buildinfo"
 	"github.com/qingzhou/qingzhou-tunnel/internal/server"
 )
-
-var version = "0.1.0"
 
 func main() {
 	var cfg server.Config
@@ -36,7 +35,7 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	cfg.Logger = logger
 
-	logger.Info("starting qingzhou-server", "version", version)
+	logger.Info("starting qingzhou-server", "version", buildinfo.Normalize(buildinfo.Version), "commit", buildinfo.Commit)
 	srv, err := server.New(cfg)
 	if err != nil {
 		logger.Error("failed to initialize server", "err", err)

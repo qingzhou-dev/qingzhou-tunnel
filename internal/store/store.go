@@ -172,9 +172,9 @@ func (s *Store) CreateTunnel(ctx context.Context, name, description string) (*Tu
 		UpdatedAt:   now,
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO tunnels (id, name, description, token_hash, token_prefix, status, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, 'offline', ?, ?)`,
-		t.ID, t.Name, t.Description, t.TokenHash, t.TokenPrefix, nowStr, nowStr,
+		`INSERT INTO tunnels (id, name, description, token_hash, token_prefix, token_plain, status, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, 'offline', ?, ?)`,
+		t.ID, t.Name, t.Description, t.TokenHash, t.TokenPrefix, plain, nowStr, nowStr,
 	)
 	if err != nil {
 		return nil, "", err
@@ -282,6 +282,21 @@ func (s *Store) UpdateTunnel(ctx context.Context, id, name, description string) 
 	return s.GetTunnel(ctx, id)
 }
 
+func (s *Store) GetTunnelToken(ctx context.Context, id string) (*Tunnel, string, error) {
+	t, err := s.GetTunnel(ctx, id)
+	if err != nil {
+		return nil, "", err
+	}
+	var plain sql.NullString
+	if err := s.db.QueryRowContext(ctx, `SELECT token_plain FROM tunnels WHERE id = ?`, id).Scan(&plain); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, "", ErrNotFound
+		}
+		return nil, "", err
+	}
+	return t, plain.String, nil
+}
+
 func (s *Store) RotateTunnelToken(ctx context.Context, id string) (*Tunnel, string, error) {
 	plain, hash, prefix, err := GenerateTunnelToken()
 	if err != nil {
@@ -289,8 +304,8 @@ func (s *Store) RotateTunnelToken(ctx context.Context, id string) (*Tunnel, stri
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE tunnels SET token_hash = ?, token_prefix = ?, updated_at = ? WHERE id = ?`,
-		hash, prefix, nowStr, id,
+		`UPDATE tunnels SET token_hash = ?, token_prefix = ?, token_plain = ?, updated_at = ? WHERE id = ?`,
+		hash, prefix, plain, nowStr, id,
 	)
 	if err != nil {
 		return nil, "", err
@@ -585,14 +600,18 @@ type TrafficBucket struct {
 	LatencySumMs int64
 }
 
-func (s *Store) GetDashboardStats(ctx context.Context) (*DashboardStats, error) {
+func (s *Store) GetDashboardStats(ctx context.Context, minutes ...int) (*DashboardStats, error) {
+	windowMin := 1440
+	if len(minutes) > 0 && minutes[0] > 0 && minutes[0] <= 1440 {
+		windowMin = minutes[0]
+	}
 	st := &DashboardStats{}
 	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tunnels`).Scan(&st.TotalTunnels)
 	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tunnels WHERE status = 'online'`).Scan(&st.OnlineTunnels)
 	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ingress_rules`).Scan(&st.TotalRules)
 	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ingress_rules WHERE enabled = 1`).Scan(&st.EnabledRules)
 
-	since := time.Now().UTC().Add(-24 * time.Hour).Format("2006-01-02T15:04Z")
+	since := time.Now().UTC().Add(-time.Duration(windowMin) * time.Minute).Format("2006-01-02T15:04Z")
 	_ = s.db.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(requests),0), COALESCE(SUM(bytes_in),0), COALESCE(SUM(bytes_out),0),
 		       COALESCE(SUM(errors_4xx),0), COALESCE(SUM(errors_5xx),0)
@@ -601,19 +620,66 @@ func (s *Store) GetDashboardStats(ctx context.Context) (*DashboardStats, error) 
 	return st, nil
 }
 
-func (s *Store) GetTrafficTimeseries(ctx context.Context, minutes int) ([]TrafficPoint, error) {
+func (s *Store) GetTunnelTraffic24h(ctx context.Context, minutes ...int) (map[string][2]int64, error) {
+	windowMin := 1440
+	if len(minutes) > 0 && minutes[0] > 0 && minutes[0] <= 1440 {
+		windowMin = minutes[0]
+	}
+	since := time.Now().UTC().Add(-time.Duration(windowMin) * time.Minute).Format("2006-01-02T15:04Z")
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT tunnel_id, COALESCE(SUM(bytes_in),0), COALESCE(SUM(bytes_out),0)
+		FROM traffic_metrics_1m
+		WHERE ts_minute >= ?
+		GROUP BY tunnel_id
+	`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string][2]int64)
+	for rows.Next() {
+		var id string
+		var bin, bout int64
+		if err := rows.Scan(&id, &bin, &bout); err != nil {
+			return nil, err
+		}
+		out[id] = [2]int64{bin, bout}
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetTrafficTimeseries(ctx context.Context, minutes int, tunnelID ...string) ([]TrafficPoint, error) {
 	if minutes <= 0 || minutes > 1440 {
 		minutes = 60
 	}
 	since := time.Now().UTC().Add(-time.Duration(minutes) * time.Minute).Format("2006-01-02T15:04Z")
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT ts_minute, SUM(requests), SUM(bytes_in), SUM(bytes_out),
-		       SUM(errors_4xx), SUM(errors_5xx), SUM(latency_sum_ms)
-		FROM traffic_metrics_1m
-		WHERE ts_minute >= ?
-		GROUP BY ts_minute
-		ORDER BY ts_minute ASC
-	`, since)
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	tid := ""
+	if len(tunnelID) > 0 {
+		tid = strings.TrimSpace(tunnelID[0])
+	}
+	if tid != "" {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT ts_minute, SUM(requests), SUM(bytes_in), SUM(bytes_out),
+			       SUM(errors_4xx), SUM(errors_5xx), SUM(latency_sum_ms)
+			FROM traffic_metrics_1m
+			WHERE ts_minute >= ? AND tunnel_id = ?
+			GROUP BY ts_minute
+			ORDER BY ts_minute ASC
+		`, since, tid)
+	} else {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT ts_minute, SUM(requests), SUM(bytes_in), SUM(bytes_out),
+			       SUM(errors_4xx), SUM(errors_5xx), SUM(latency_sum_ms)
+			FROM traffic_metrics_1m
+			WHERE ts_minute >= ?
+			GROUP BY ts_minute
+			ORDER BY ts_minute ASC
+		`, since)
+	}
 	if err != nil {
 		return nil, err
 	}

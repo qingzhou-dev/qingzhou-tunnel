@@ -22,27 +22,35 @@ function render() {
 
   chart.setOption({
     animationDuration: 260,
-    grid: { top: 22, right: 18, bottom: 30, left: 46 },
+    grid: { top: 32, right: 16, bottom: 26, left: 42 },
+    legend: {
+      top: 0,
+      right: 4,
+      itemWidth: 10,
+      itemHeight: 10,
+      icon: 'roundRect',
+      textStyle: { color: '#595959', fontSize: 12 },
+    },
     tooltip: {
       trigger: 'axis',
-      backgroundColor: '#0f172a',
+      backgroundColor: '#1d1d1f',
       borderWidth: 0,
       padding: [8, 12],
-      textStyle: { color: '#f8fafc', fontSize: 13 },
+      textStyle: { color: '#fafafa', fontSize: 12 },
     },
     xAxis: {
       type: 'category',
       boundaryGap: false,
       data: labels.length ? labels : ['暂无数据'],
-      axisLine: { lineStyle: { color: '#e2e8f0' } },
+      axisLine: { lineStyle: { color: '#e5e5e5' } },
       axisTick: { show: false },
-      axisLabel: { color: '#64748b', fontSize: 13 },
+      axisLabel: { color: '#737373', fontSize: 12 },
     },
     yAxis: {
       type: 'value',
       minInterval: 1,
-      splitLine: { lineStyle: { color: '#eef2f6' } },
-      axisLabel: { color: '#64748b', fontSize: 13 },
+      splitLine: { lineStyle: { color: '#f4f4f5' } },
+      axisLabel: { color: '#737373', fontSize: 11.5 },
     },
     series: [
       {
@@ -50,14 +58,14 @@ function render() {
         type: 'line',
         smooth: true,
         symbol: 'circle',
-        symbolSize: 5,
+        symbolSize: 4,
         showSymbol: false,
-        lineStyle: { color: '#0f52ba', width: 2.2 },
-        itemStyle: { color: '#0f52ba' },
+        lineStyle: { color: '#0051c3', width: 2 },
+        itemStyle: { color: '#0051c3' },
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(15, 82, 186, 0.16)' },
-            { offset: 1, color: 'rgba(15, 82, 186, 0.01)' },
+            { offset: 0, color: 'rgba(0, 81, 195, 0.16)' },
+            { offset: 1, color: 'rgba(0, 81, 195, 0.01)' },
           ]),
         },
         data: reqs.length ? reqs : [0],
@@ -67,7 +75,7 @@ function render() {
         type: 'line',
         smooth: true,
         symbol: 'none',
-        lineStyle: { color: '#b42318', width: 1.6, type: 'dashed' },
+        lineStyle: { color: '#b42318', width: 1.5, type: 'dashed' },
         itemStyle: { color: '#b42318' },
         data: errs.length ? errs : [0],
       },
@@ -92,5 +100,5 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="el" class="w-full h-64 xl:h-80 2xl:h-96"></div>
+  <div ref="el" class="w-full h-60"></div>
 </template>

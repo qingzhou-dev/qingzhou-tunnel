@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/qingzhou/qingzhou-tunnel/internal/buildinfo"
 	"github.com/qingzhou/qingzhou-tunnel/internal/protocol"
 	"github.com/qingzhou/qingzhou-tunnel/internal/server/agentdl"
 	"github.com/qingzhou/qingzhou-tunnel/internal/server/hub"
@@ -102,6 +103,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/tunnels/{id}", s.requireAuth(s.handleGetTunnel))
 	mux.HandleFunc("PATCH /api/v1/tunnels/{id}", s.requireAuth(s.handleUpdateTunnel))
 	mux.HandleFunc("DELETE /api/v1/tunnels/{id}", s.requireAuth(s.handleDeleteTunnel))
+	mux.HandleFunc("GET /api/v1/tunnels/{id}/token", s.requireAuth(s.handleGetTunnelToken))
 	mux.HandleFunc("POST /api/v1/tunnels/{id}/rotate-token", s.requireAuth(s.handleRotateToken))
 	mux.HandleFunc("POST /api/v1/tunnels/{id}/kick", s.requireAuth(s.handleKickTunnel))
 
@@ -135,8 +137,11 @@ func (s *Server) Register(mux *http.ServeMux) {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	info := buildinfo.Current()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",
+		"version":        info.Version,
+		"commit":         info.Commit,
 		"online_tunnels": s.hub.OnlineCount(),
 	})
 }
@@ -375,7 +380,8 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, se
 }
 
 func (s *Server) handleDashboardStats(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
-	st, err := s.st.GetDashboardStats(r.Context())
+	minutes, _ := strconv.Atoi(r.URL.Query().Get("minutes"))
+	st, err := s.st.GetDashboardStats(r.Context(), minutes)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -386,7 +392,8 @@ func (s *Server) handleDashboardStats(w http.ResponseWriter, r *http.Request, _ 
 
 func (s *Server) handleDashboardTimeseries(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
 	minutes, _ := strconv.Atoi(r.URL.Query().Get("minutes"))
-	pts, err := s.st.GetTrafficTimeseries(r.Context(), minutes)
+	tunnelID := strings.TrimSpace(r.URL.Query().Get("tunnel_id"))
+	pts, err := s.st.GetTrafficTimeseries(r.Context(), minutes, tunnelID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -400,8 +407,16 @@ func (s *Server) handleListTunnels(w http.ResponseWriter, r *http.Request, _ ses
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	minutes, _ := strconv.Atoi(r.URL.Query().Get("minutes"))
+	latest := buildinfo.Normalize(buildinfo.Version)
 	rt := s.hub.RuntimeSnapshot()
+	traffic24h, _ := s.st.GetTunnelTraffic24h(r.Context(), minutes)
 	for i := range tunnels {
+		tunnels[i].LatestAgentVersion = latest
+		if tr, ok := traffic24h[tunnels[i].ID]; ok {
+			tunnels[i].BytesIn24h = tr[0]
+			tunnels[i].BytesOut24h = tr[1]
+		}
 		if st, ok := rt[tunnels[i].ID]; ok {
 			tunnels[i].Status = "online"
 			tunnels[i].TransportMode = st.TransportMode
@@ -409,6 +424,9 @@ func (s *Server) handleListTunnels(w http.ResponseWriter, r *http.Request, _ ses
 			tunnels[i].ActiveStreams = st.ActiveStreams
 		} else {
 			tunnels[i].Status = "offline"
+		}
+		if tunnels[i].ClientVersion != "" {
+			tunnels[i].UpdateAvailable = buildinfo.IsOutdated(tunnels[i].ClientVersion, latest)
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tunnels": tunnels})
@@ -448,6 +466,15 @@ func (s *Server) handleGetTunnel(w http.ResponseWriter, r *http.Request, _ sessi
 		writeError(w, status, err.Error())
 		return
 	}
+	minutes, _ := strconv.Atoi(r.URL.Query().Get("minutes"))
+	latest := buildinfo.Normalize(buildinfo.Version)
+	t.LatestAgentVersion = latest
+	if traffic24h, err := s.st.GetTunnelTraffic24h(r.Context(), minutes); err == nil {
+		if tr, ok := traffic24h[id]; ok {
+			t.BytesIn24h = tr[0]
+			t.BytesOut24h = tr[1]
+		}
+	}
 	if st, ok := s.hub.RuntimeSnapshot()[id]; ok {
 		t.Status = "online"
 		t.TransportMode = st.TransportMode
@@ -455,6 +482,9 @@ func (s *Server) handleGetTunnel(w http.ResponseWriter, r *http.Request, _ sessi
 		t.ActiveStreams = st.ActiveStreams
 	} else {
 		t.Status = "offline"
+	}
+	if t.ClientVersion != "" {
+		t.UpdateAvailable = buildinfo.IsOutdated(t.ClientVersion, latest)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tunnel": t})
 }
@@ -496,6 +526,31 @@ func (s *Server) handleDeleteTunnel(w http.ResponseWriter, r *http.Request, sess
 	_ = s.proxy.Reload(r.Context())
 	s.audit(r, sess.Username, "tunnel.delete", "tunnel", id, "success", "删除隧道及其关联路由")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleGetTunnelToken(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
+	id := r.PathValue("id")
+	t, token, err := s.st.GetTunnelToken(r.Context(), id)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, store.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		writeError(w, status, err.Error())
+		return
+	}
+	available := token != ""
+	var commands map[string]string
+	if available {
+		settings, _ := s.st.GetSettings(r.Context(), s.defaults)
+		commands = s.buildAgentCommands(settings, token, t.Name)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"tunnel":          t,
+		"token":           token,
+		"token_available": available,
+		"commands":        commands,
+	})
 }
 
 func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request, sess sessionInfo) {
@@ -750,9 +805,13 @@ func (s *Server) handleAgentDownloads(w http.ResponseWriter, r *http.Request, _ 
 	if edgeBase == "" {
 		edgeBase = "http://127.0.0.1:8000"
 	}
+	info := buildinfo.Current()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"edge_url":  edgeBase,
-		"platforms": agentdl.ListStatus(),
+		"edge_url":   edgeBase,
+		"version":    info.Version,
+		"commit":     info.Commit,
+		"build_time": info.BuildTime,
+		"platforms":  agentdl.ListStatus(),
 	})
 }
 

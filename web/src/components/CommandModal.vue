@@ -7,6 +7,7 @@ const props = defineProps<{
   title: string
   token: string
   commands: AgentCommands
+  notice?: string
 }>()
 const emit = defineEmits<{ close: []; 'go-routes': [] }>()
 
@@ -43,47 +44,50 @@ async function copy(key: string, text: string) {
 
 <template>
   <div
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 backdrop-blur-[2px] p-4"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4"
     @click.self="emit('close')"
   >
     <div
       role="dialog"
       aria-modal="true"
-      class="w-full max-w-[48rem] bg-white rounded-xl border border-[#e2e8f0] shadow-xl overflow-hidden"
+      class="w-full max-w-[46rem] bg-white rounded-[10px] border border-[#e5e5e5] shadow-xl overflow-hidden"
     >
-      <div class="px-6 py-4 border-b border-[#e2e8f0] flex items-center justify-between">
-        <h3 class="text-[1.143rem] font-semibold text-[#0f172a]">{{ props.title }}</h3>
+      <div class="px-5 py-4 border-b border-[#e5e5e5] flex items-center justify-between">
+        <h3 class="text-[15px] font-semibold text-[#1d1d1f]">{{ props.title }}</h3>
         <button
           @click="emit('close')"
           aria-label="关闭"
-          class="p-1.5 rounded-lg text-[#475569] hover:bg-[#eef2f6] cursor-pointer ui-transition"
+          class="p-1.5 rounded text-[#595959] hover:bg-[#f4f4f5] cursor-pointer"
         >
           <X class="w-4 h-4" />
         </button>
       </div>
 
-      <div class="p-6 space-y-5">
-        <p class="text-[0.9375rem] text-[#a15c07] bg-[#fffbeb] border border-[#fde68a] rounded-lg px-3.5 py-2.5">
-          连接密钥明文仅显示这一次，请妥善保存；若遗失可在隧道列表重新轮换密钥。
+      <div class="p-5 space-y-4">
+        <p
+          v-if="props.notice"
+          class="text-[13px] text-[#595959] bg-[#fafafa] border border-[#e5e5e5] rounded-[7px] px-3.5 py-2"
+        >
+          {{ props.notice }}
         </p>
 
         <div>
           <div class="flex items-center justify-between mb-1.5">
-            <span class="text-[0.9375rem] font-medium text-[#475569]">隧道连接密钥</span>
+            <span class="text-[12.5px] font-medium text-[#595959]">隧道令牌</span>
             <button
               @click="copy('token', props.token)"
-              class="inline-flex items-center gap-1.5 text-[0.9375rem] font-medium text-[#0f52ba] hover:text-[#0a3f94] cursor-pointer ui-transition"
+              class="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[#0051c3] hover:text-[#003c91] cursor-pointer"
             >
               <Check v-if="copiedKey === 'token'" class="w-3.5 h-3.5" />
               <Copy v-else class="w-3.5 h-3.5" />
               <span>{{ copiedKey === 'token' ? '已复制' : '复制' }}</span>
             </button>
           </div>
-          <pre class="font-mono text-[0.9375rem] bg-[#f5f7fa] border border-[#e2e8f0] rounded-lg p-3 overflow-x-auto text-[#0f172a]">{{ props.token }}</pre>
+          <pre class="font-mono text-[12px] bg-[#fafafa] border border-[#e5e5e5] rounded-[7px] p-3 overflow-x-auto text-[#1d1d1f]">{{ props.token }}</pre>
         </div>
 
         <div>
-          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#e2e8f0] mb-3">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#e5e5e5] mb-3">
             <div role="tablist" class="flex flex-wrap gap-4">
               <button
                 v-for="item in tabs"
@@ -91,31 +95,31 @@ async function copy(key: string, text: string) {
                 role="tab"
                 :aria-selected="tab === item.k"
                 @click="tab = item.k"
-                class="pb-2.5 text-[0.9375rem] font-medium border-b-2 -mb-px cursor-pointer ui-transition whitespace-nowrap"
-                :class="tab === item.k ? 'border-[#0f52ba] text-[#0f52ba]' : 'border-transparent text-[#475569] hover:text-[#0f172a]'"
+                class="pb-2 text-[12.5px] font-medium border-b-2 -mb-px cursor-pointer ui-transition whitespace-nowrap"
+                :class="tab === item.k ? 'border-[#0051c3] text-[#0051c3]' : 'border-transparent text-[#595959] hover:text-[#1d1d1f]'"
               >
                 {{ item.label }}
               </button>
             </div>
             <button
               @click="copy(tab, props.commands[tab])"
-              class="inline-flex items-center gap-1.5 text-[0.9375rem] font-medium text-[#0f52ba] hover:text-[#0a3f94] pb-2.5 cursor-pointer ui-transition shrink-0"
+              class="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[#0051c3] hover:text-[#003c91] pb-2 cursor-pointer shrink-0"
             >
               <Check v-if="copiedKey === tab" class="w-3.5 h-3.5" />
               <Copy v-else class="w-3.5 h-3.5" />
               <span>{{ copiedKey === tab ? '已复制' : '复制命令' }}</span>
             </button>
           </div>
-          <pre class="font-mono text-[0.9375rem] leading-relaxed bg-[#0f172a] text-[#f8fafc] rounded-lg p-4 overflow-x-auto whitespace-pre-wrap break-all">{{ props.commands[tab] }}</pre>
+          <pre class="font-mono text-[12px] leading-relaxed bg-[#18181b] text-[#f4f4f5] rounded-[7px] p-3.5 overflow-x-auto whitespace-pre-wrap break-all">{{ props.commands[tab] }}</pre>
         </div>
       </div>
 
-      <div class="px-6 py-3.5 bg-[#f5f7fa] border-t border-[#e2e8f0] flex items-center justify-between gap-3">
+      <div class="px-5 py-3 bg-[#fafafa] border-t border-[#e5e5e5] flex items-center justify-between gap-3">
         <button @click="emit('go-routes')" class="btn-secondary">
           <span>前往配置路由</span>
           <ArrowUpRight class="w-4 h-4" />
         </button>
-        <button @click="emit('close')" class="btn-primary">我已保存，关闭</button>
+        <button @click="emit('close')" class="btn-primary">完成</button>
       </div>
     </div>
   </div>

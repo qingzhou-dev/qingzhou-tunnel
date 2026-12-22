@@ -1,9 +1,7 @@
 services:
-  qingzhou-server:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile
-    container_name: qingzhou-server
+  qingzhou-tunnel:
+    image: qingzhoudev/qingzhou-tunnel:latest
+    container_name: qingzhou-tunnel
     restart: unless-stopped
     ports:
       - "80:80"
@@ -16,7 +14,7 @@ services:
       QZ_HTTPS_ADDR: ":443"
       QZ_ADMIN_ADDR: ":8080"
       QZ_TUNNEL_ADDR: ":7844"
-      QZ_TLS_MODE: "auto" # http | self-signed | auto | manual
+      QZ_TLS_MODE: "http" # http | self-signed | auto | manual
       QZ_ACME_EMAIL: "admin@example.com"
       QZ_BASE_DOMAIN: "example.com"
       QZ_PANEL_HOST: "panel.example.com"

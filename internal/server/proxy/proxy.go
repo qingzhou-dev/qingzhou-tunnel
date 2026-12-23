@@ -33,8 +33,9 @@ type Proxy struct {
 	inspector *inspector.Inspector
 	tcpMgr    *TCPManager
 
-	mu    sync.RWMutex
-	rules []store.Rule
+	mu          sync.RWMutex
+	rules       []store.Rule
+	notFoundMsg string
 }
 
 func New(st *store.Store, h *hub.Hub, acc *access.Enforcer, ins *inspector.Inspector) *Proxy {
@@ -53,8 +54,10 @@ func (p *Proxy) Reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	settings, _ := p.st.GetSettings(ctx, store.Settings{})
 	p.mu.Lock()
 	p.rules = rules
+	p.notFoundMsg = strings.TrimSpace(settings.DefaultNotFoundMsg)
 	p.mu.Unlock()
 	p.tcpMgr.Sync(rules)
 	return nil
@@ -139,8 +142,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	host := stripPort(strings.ToLower(r.Host))
 	rule, ok := p.matchRule(host, r.URL.Path, false)
 	if !ok {
-		writeErrorPage(w, http.StatusNotFound, "Route Not Found",
-			fmt.Sprintf("No active tunnel route matches host %q and path %q.", host, r.URL.Path))
+		p.mu.RLock()
+		customMsg := p.notFoundMsg
+		p.mu.RUnlock()
+		if customMsg == "" {
+			customMsg = fmt.Sprintf("No active tunnel route matches host %q and path %q.", host, r.URL.Path)
+		}
+		writeErrorPage(w, http.StatusNotFound, "Route Not Found", customMsg)
 		return
 	}
 

@@ -31,6 +31,7 @@ import TunnelRouteFlow from '@/components/TunnelRouteFlow.vue'
 import BandwidthChart from '@/components/BandwidthChart.vue'
 import CommandModal from '@/components/CommandModal.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
+import RuleModal from '@/components/RuleModal.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -62,9 +63,11 @@ const adminOrigin = computed(() => (typeof window !== 'undefined' ? window.locat
 const loading = ref(true)
 const loadErr = ref('')
 
-// Inline edit name & token in right rail
+// Inline edit name, description & token in right rail
 const editingName = ref(false)
 const nameDraft = ref('')
+const editingDesc = ref(false)
+const descDraft = ref('')
 const copiedKey = ref('')
 const tokenValue = ref('')
 const tokenAvailable = ref(true)
@@ -90,28 +93,9 @@ const confirmState = ref<{
 } | null>(null)
 
 const ruleDialogOpen = ref(false)
-const editingRuleId = ref('')
+const editingRule = ref<Rule | null>(null)
 const ruleFormErr = ref('')
 const tcpModal = ref<{ hostname: string; protocol: string; publicPort: number; directAddr: string; cmd: string; sshCmd: string } | null>(null)
-
-const emptyRuleForm = () => ({
-  hostname: '',
-  path_prefix: '',
-  protocol: 'http' as 'http' | 'https' | 'tcp' | 'ssh',
-  public_port: 0,
-  service_url: 'http://127.0.0.1:3000',
-  host_override: '',
-  origin_tls_verify: true,
-  enabled: true,
-  priority: 100,
-  access_mode: 'none' as 'none' | 'basic_auth' | 'api_key' | 'ip_allowlist',
-  basic_user: '',
-  basic_pass: '',
-  api_key: '',
-  ip_allowlist_text: '',
-  rate_limit_rps: 0,
-})
-const ruleForm = ref(emptyRuleForm())
 
 async function loadAll() {
   if (!tunnelId.value) return
@@ -159,6 +143,22 @@ async function saveName() {
   const res = await api.updateTunnel(tunnel.value.id, nameDraft.value.trim(), tunnel.value.description)
   tunnel.value = res.tunnel
   editingName.value = false
+}
+
+function startEditDesc() {
+  if (!tunnel.value) return
+  descDraft.value = tunnel.value.description || ''
+  editingDesc.value = true
+}
+
+async function saveDesc() {
+  if (!tunnel.value) {
+    editingDesc.value = false
+    return
+  }
+  const res = await api.updateTunnel(tunnel.value.id, tunnel.value.name, descDraft.value.trim())
+  tunnel.value = res.tunnel
+  editingDesc.value = false
 }
 
 async function fetchToken(openModal = false) {
@@ -266,89 +266,26 @@ function askDeleteTunnel() {
   }
 }
 
-const DEFAULT_TARGETS: Record<'http' | 'https' | 'tcp' | 'ssh', string> = {
-  http: 'http://127.0.0.1:3000',
-  https: 'https://127.0.0.1:8443',
-  tcp: 'tcp://127.0.0.1:3389',
-  ssh: 'ssh://127.0.0.1:22',
-}
-
-function onProtocolChange() {
-  const cur = ruleForm.value.service_url.trim()
-  const isDefault = !cur || Object.values(DEFAULT_TARGETS).includes(cur)
-  if (isDefault) {
-    ruleForm.value.service_url = DEFAULT_TARGETS[ruleForm.value.protocol]
-  } else if (/^(http|https|tcp|ssh):\/\//i.test(cur)) {
-    ruleForm.value.service_url = cur.replace(/^(http|https|tcp|ssh):\/\//i, `${ruleForm.value.protocol}://`)
-  } else {
-    ruleForm.value.service_url = `${ruleForm.value.protocol}://${cur}`
-  }
-}
-
 function openCreateRule() {
-  editingRuleId.value = ''
+  editingRule.value = null
   ruleFormErr.value = ''
-  ruleForm.value = emptyRuleForm()
   ruleDialogOpen.value = true
 }
 
 function openEditRule(r: Rule) {
-  editingRuleId.value = r.id
+  editingRule.value = r
   ruleFormErr.value = ''
-  ruleForm.value = {
-    hostname: r.hostname,
-    path_prefix: r.path_prefix,
-    protocol: r.protocol,
-    public_port: r.public_port || 0,
-    service_url: r.service_url,
-    host_override: r.host_override,
-    origin_tls_verify: r.origin_tls_verify,
-    enabled: r.enabled,
-    priority: r.priority,
-    access_mode: r.access.mode || 'none',
-    basic_user: r.access.basic_user || '',
-    basic_pass: r.access.basic_pass || '',
-    api_key: r.access.api_key || '',
-    ip_allowlist_text: (r.access.ip_allowlist || []).join('\n'),
-    rate_limit_rps: r.access.rate_limit_rps || 0,
-  }
   ruleDialogOpen.value = true
 }
 
-async function saveRule() {
+async function saveRule(payload: Partial<Rule>) {
   if (!tunnel.value) return
   ruleFormErr.value = ''
-  const payload: Partial<Rule> = {
-    tunnel_id: tunnel.value.id,
-    hostname: ruleForm.value.hostname.trim(),
-    path_prefix: ruleForm.value.path_prefix.trim(),
-    protocol: ruleForm.value.protocol,
-    public_port:
-      ruleForm.value.protocol === 'tcp' || ruleForm.value.protocol === 'ssh'
-        ? Number(ruleForm.value.public_port) || 0
-        : 0,
-    service_url: ruleForm.value.service_url.trim(),
-    host_override: ruleForm.value.host_override.trim(),
-    origin_tls_verify: ruleForm.value.origin_tls_verify,
-    enabled: ruleForm.value.enabled,
-    priority: Number(ruleForm.value.priority) || 100,
-    access: {
-      mode: ruleForm.value.access_mode,
-      basic_user: ruleForm.value.basic_user,
-      basic_pass: ruleForm.value.basic_pass,
-      api_key: ruleForm.value.api_key,
-      ip_allowlist: ruleForm.value.ip_allowlist_text
-        .split(/[\n,]/)
-        .map((s) => s.trim())
-        .filter(Boolean),
-      rate_limit_rps: Number(ruleForm.value.rate_limit_rps) || 0,
-    },
-  }
   try {
-    if (editingRuleId.value) {
-      await api.updateRule(editingRuleId.value, payload)
+    if (editingRule.value) {
+      await api.updateRule(editingRule.value.id, { ...payload, tunnel_id: tunnel.value.id })
     } else {
-      await api.createRule(payload)
+      await api.createRule({ ...payload, tunnel_id: tunnel.value.id })
     }
     ruleDialogOpen.value = false
     await loadAll()
@@ -833,9 +770,50 @@ onBeforeUnmount(() => {
               <div class="font-mono text-[12.5px] text-[#1d1d1f]">qingzhou-agent</div>
             </div>
 
-            <div v-if="tunnel.description">
+            <div>
               <div class="text-[12px] text-[#737373] mb-1">备注</div>
-              <div class="text-[13px] text-[#595959]">{{ tunnel.description }}</div>
+              <div v-if="!editingDesc" class="flex items-start justify-between gap-2">
+                <span
+                  class="text-[13px] leading-relaxed break-words"
+                  :class="tunnel.description ? 'text-[#595959]' : 'text-[#a1a1aa] italic'"
+                >
+                  {{ tunnel.description || '添加备注' }}
+                </span>
+                <button
+                  type="button"
+                  @click="startEditDesc"
+                  class="p-1 rounded text-[#737373] hover:bg-[#f4f4f5] hover:text-[#1d1d1f] shrink-0 cursor-pointer"
+                  :title="tunnel.description ? '编辑备注' : '添加备注'"
+                >
+                  <Pencil class="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <form v-else @submit.prevent="saveDesc" class="space-y-2">
+                <textarea
+                  v-model="descDraft"
+                  rows="2"
+                  autofocus
+                  placeholder="填写隧道用途或所在内网环境说明"
+                  class="input-base py-1.5 px-2 text-[13px]"
+                ></textarea>
+                <div class="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    @click="editingDesc = false"
+                    class="p-1.5 rounded border border-[#d4d4d8] text-[#595959] cursor-pointer"
+                    title="取消"
+                  >
+                    <X class="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="submit"
+                    class="p-1.5 rounded bg-[#0051c3] text-white cursor-pointer"
+                    title="保存"
+                  >
+                    <Check class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </form>
             </div>
           </section>
 
@@ -986,14 +964,26 @@ onBeforeUnmount(() => {
                       <Globe v-else class="w-3 h-3" />
                       <span>{{ protocolBadge(r.protocol) }}</span>
                     </span>
-                    <span
+                    <button
                       v-if="r.public_port"
-                      class="ml-1.5 inline-flex items-center px-2 py-0.5 rounded-full font-mono text-[11.5px] font-medium"
-                      :class="r.listen_error ? 'bg-[#fef3f2] text-[#b42318]' : 'bg-[#eff6ff] text-[#0051c3]'"
-                      :title="r.listen_error || `公网直连端口 :${r.public_port}`"
+                      type="button"
+                      @click="copy(`port-${r.id}`, `${tunnelHostOnly}:${r.public_port}`)"
+                      class="ml-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-mono text-[11.5px] font-medium cursor-pointer ui-transition"
+                      :class="r.listen_error ? 'bg-[#fef3f2] text-[#b42318] hover:bg-[#fee4e2]' : 'bg-[#eff6ff] text-[#0051c3] hover:bg-[#dbeafe]'"
+                      :title="r.listen_error || `点击复制 ${tunnelHostOnly}:${r.public_port}`"
                     >
-                      {{ r.listen_error ? `端口异常 :${r.public_port}` : `直连 :${r.public_port}` }}
-                    </span>
+                      <Check v-if="copiedKey === `port-${r.id}`" class="w-3 h-3" />
+                      <Copy v-else class="w-2.5 h-2.5 opacity-70" />
+                      <span>
+                        {{
+                          copiedKey === `port-${r.id}`
+                            ? '已复制'
+                            : r.listen_error
+                              ? `端口异常 :${r.public_port}`
+                              : `直连 :${r.public_port}`
+                        }}
+                      </span>
+                    </button>
                   </td>
                   <td class="py-3.5 px-4 font-mono text-[12.5px] text-[#595959] whitespace-nowrap">{{ r.service_url }}</td>
                   <td class="py-3.5 px-4 text-[13px] text-[#595959] whitespace-nowrap">
@@ -1125,135 +1115,15 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- Rule Create / Edit Modal -->
-    <div
-      v-if="ruleDialogOpen"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4"
-      @click.self="ruleDialogOpen = false"
-    >
-      <div class="w-full max-w-[36rem] bg-white rounded-[10px] border border-[#e5e5e5] shadow-xl overflow-hidden max-h-[90vh] flex flex-col">
-        <div class="px-5 py-4 border-b border-[#e5e5e5] flex items-center justify-between shrink-0">
-          <h3 class="text-[15px] font-semibold text-[#1d1d1f]">{{ editingRuleId ? '编辑路由' : '添加路由' }}</h3>
-          <button @click="ruleDialogOpen = false" class="p-1.5 rounded text-[#595959] hover:bg-[#f4f4f5] cursor-pointer">
-            <X class="w-4 h-4" />
-          </button>
-        </div>
-
-        <form @submit.prevent="saveRule" class="p-5 space-y-4 overflow-y-auto">
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label class="block text-[12.5px] font-medium text-[#595959] mb-1">协议类型</label>
-              <select v-model="ruleForm.protocol" @change="onProtocolChange" class="input-base">
-                <option value="http">网页服务 (HTTP / WebSocket)</option>
-                <option value="https">加密源站 (HTTPS)</option>
-                <option value="tcp">通用端口穿透 (TCP)</option>
-                <option value="ssh">远程终端穿透 (SSH)</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-[12.5px] font-medium text-[#595959] mb-1">优先级（越小越先匹配）</label>
-              <input v-model.number="ruleForm.priority" type="number" class="input-base tabular-nums" />
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div class="sm:col-span-2">
-              <label class="block text-[12.5px] font-medium text-[#595959] mb-1">公网主机名</label>
-              <input v-model="ruleForm.hostname" required placeholder="app.example.com" class="input-base font-mono" />
-            </div>
-            <div>
-              <label class="block text-[12.5px] font-medium text-[#595959] mb-1">路径前缀</label>
-              <input v-model="ruleForm.path_prefix" placeholder="/api" class="input-base font-mono" />
-            </div>
-          </div>
-
-          <div>
-            <label class="block text-[12.5px] font-medium text-[#595959] mb-1">内网目标地址</label>
-            <input
-              v-model="ruleForm.service_url"
-              required
-              :placeholder="ruleForm.protocol === 'ssh' ? 'ssh://127.0.0.1:22' : ruleForm.protocol === 'tcp' ? 'tcp://127.0.0.1:3389' : 'http://127.0.0.1:3000'"
-              class="input-base font-mono"
-            />
-          </div>
-
-          <div v-if="ruleForm.protocol === 'tcp' || ruleForm.protocol === 'ssh'" class="rounded-[8px] bg-[#fafafa] border border-[#e5e5e5] p-3.5 space-y-2">
-            <div class="flex items-center justify-between gap-2">
-              <label class="text-[12.5px] font-medium text-[#1d1d1f]">公网直连端口（可选）</label>
-              <span class="text-[11.5px] text-[#737373]">留空则仅走 access tcp 安全代理</span>
-            </div>
-            <input
-              v-model.number="ruleForm.public_port"
-              type="number"
-              min="0"
-              max="65535"
-              placeholder="例如：13389（RDP）/ 2222（SSH），0 表示不开启"
-              class="input-base font-mono tabular-nums"
-            />
-            <p class="text-[12px] text-[#737373]">
-              填写后可直接连接 <code class="font-mono text-[#1d1d1f]">{{ tunnelHostOnly }}:{{ ruleForm.public_port || '端口' }}</code>，无需在访问端安装客户端。
-            </p>
-            <p
-              v-if="ruleForm.public_port > 0 && (ruleForm.access_mode === 'basic_auth' || ruleForm.access_mode === 'api_key')"
-              class="text-[12px] text-[#b45309] bg-[#fef3c7]/60 border border-[#fde68a] rounded-[6px] px-2.5 py-1.5"
-            >
-              注意：公网直连模式为裸 TCP，不会校验 Basic Auth 或 API Key；直连保护请改用「IP 白名单」或「限流」。
-            </p>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label class="block text-[12.5px] font-medium text-[#595959] mb-1">覆写 Host 头（可选）</label>
-              <input v-model="ruleForm.host_override" placeholder="localhost:3000" class="input-base font-mono" />
-            </div>
-            <div>
-              <label class="block text-[12.5px] font-medium text-[#595959] mb-1">单 IP 限流 (RPS，0 不限)</label>
-              <input v-model.number="ruleForm.rate_limit_rps" type="number" min="0" class="input-base tabular-nums" />
-            </div>
-          </div>
-
-          <div class="pt-3 border-t border-[#e5e5e5] space-y-3">
-            <div>
-              <label class="block text-[12.5px] font-medium text-[#595959] mb-1">访问控制策略</label>
-              <select v-model="ruleForm.access_mode" class="input-base">
-                <option value="none">公开访问</option>
-                <option value="basic_auth">Basic Auth 密码保护</option>
-                <option value="api_key">API Key 密钥保护</option>
-                <option value="ip_allowlist">IP / CIDR 白名单</option>
-              </select>
-            </div>
-            <div v-if="ruleForm.access_mode === 'basic_auth'" class="grid grid-cols-2 gap-3">
-              <input v-model="ruleForm.basic_user" placeholder="用户名" class="input-base" />
-              <input v-model="ruleForm.basic_pass" type="password" placeholder="密码" class="input-base" />
-            </div>
-            <div v-if="ruleForm.access_mode === 'api_key'">
-              <input v-model="ruleForm.api_key" placeholder="输入自定义 API Key" class="input-base font-mono" />
-            </div>
-            <div v-if="ruleForm.access_mode === 'ip_allowlist'">
-              <textarea v-model="ruleForm.ip_allowlist_text" rows="3" placeholder="每行一个 IP 或 CIDR" class="input-base font-mono"></textarea>
-            </div>
-          </div>
-
-          <div class="flex items-center gap-5 pt-1">
-            <label class="inline-flex items-center gap-2 text-[13px] text-[#595959] cursor-pointer">
-              <input v-model="ruleForm.enabled" type="checkbox" />
-              <span>启用此路由</span>
-            </label>
-            <label v-if="ruleForm.protocol === 'https'" class="inline-flex items-center gap-2 text-[13px] text-[#595959] cursor-pointer">
-              <input v-model="ruleForm.origin_tls_verify" type="checkbox" />
-              <span>校验源站证书</span>
-            </label>
-          </div>
-
-          <p v-if="ruleFormErr" class="text-[13px] text-[#b42318]">{{ ruleFormErr }}</p>
-
-          <div class="flex justify-end gap-2 pt-3 border-t border-[#e5e5e5]">
-            <button type="button" @click="ruleDialogOpen = false" class="btn-secondary">取消</button>
-            <button type="submit" class="btn-primary">保存并热推送</button>
-          </div>
-        </form>
-      </div>
-    </div>
+    <RuleModal
+      :open="ruleDialogOpen"
+      :editing-rule="editingRule"
+      :fixed-tunnel-id="tunnel?.id"
+      :tunnel-host-only="tunnelHostOnly"
+      :error-msg="ruleFormErr"
+      @close="ruleDialogOpen = false"
+      @save="saveRule"
+    />
 
     <!-- TCP / SSH Helper Modal -->
     <div

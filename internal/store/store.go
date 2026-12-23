@@ -456,6 +456,12 @@ func normalizeRule(r *Rule) {
 	}
 	if r.Protocol != protocol.RuleProtocolTCP && r.Protocol != protocol.RuleProtocolSSH {
 		r.PublicPort = 0
+	} else {
+		r.PathPrefix = ""
+		r.HostOverride = ""
+		if r.Hostname == "" && r.PublicPort > 0 {
+			r.Hostname = fmt.Sprintf("%s-%d", r.Protocol, r.PublicPort)
+		}
 	}
 }
 

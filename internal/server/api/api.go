@@ -219,6 +219,7 @@ func (s *Server) handleSetupComplete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	_ = s.proxy.Reload(r.Context())
 
 	sess := s.issueSession(w, r, u.ID, u.Username, u.Role)
 	s.audit(r, u.Username, "system.setup_complete", "system", u.ID, "success", "完成首次安装初始化向导")
@@ -837,6 +838,7 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request, sess
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	_ = s.proxy.Reload(r.Context())
 	s.audit(r, sess.Username, "settings.update", "settings", "global", "success",
 		fmt.Sprintf("更新接入设置：隧道 %s，边缘 %s", cur.PublicTunnelAddr, cur.PublicEdgeURL))
 	writeJSON(w, http.StatusOK, map[string]any{"settings": cur})
@@ -1056,6 +1058,7 @@ func (s *Server) buildAgentCommands(st store.Settings, adminBase, token, name st
 	dlLinuxAmd64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/linux-amd64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", dlBase, cli)
 	dlLinuxArm64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/linux-arm64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", dlBase, cli)
 	dlDarwinArm64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/darwin-arm64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", dlBase, cli)
+	dlDarwinAmd64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/darwin-amd64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", dlBase, cli)
 	dlWindows := fmt.Sprintf("Invoke-WebRequest -Uri \"%s/_qingzhou/agent/windows-amd64.exe\" -OutFile \"qingzhou-agent.exe\"; .\\qingzhou-agent.exe run --server %s --token %s%s", dlBase, addr, token, pinFlag)
 	docker := fmt.Sprintf(`docker run -d --restart unless-stopped --name qz-%s --network host ghcr.io/qingzhou/qingzhou-agent:latest run --server %s --token %s%s`,
 		sanitizeName(name), addr, token, pinFlag)
@@ -1078,7 +1081,8 @@ WantedBy=multi-user.target`, name, cli)
 		"download_linux_amd64": dlLinuxAmd64,
 		"download_linux_arm64": dlLinuxArm64,
 		"download_darwin_arm64": dlDarwinArm64,
-		"download_windows":     dlWindows,
+		"download_darwin_amd64": dlDarwinAmd64,
+		"download_windows":      dlWindows,
 	}
 }
 

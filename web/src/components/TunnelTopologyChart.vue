@@ -448,7 +448,7 @@ onBeforeUnmount(() => {
                 <ExternalLink class="w-3 h-3 opacity-80 shrink-0" />
               </a>
               <span v-else class="font-mono text-[12px] font-medium text-[#0051c3] whitespace-nowrap">
-                {{ r.hostname }}
+                {{ r.public_port ? `:${r.public_port} · ${r.hostname}` : r.hostname }}
               </span>
               <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#f4f4f5] text-[#52525b] text-[11px] font-medium whitespace-nowrap">
                 <Terminal v-if="routeTypeMeta(r.protocol).isTCP" class="w-2.5 h-2.5" />

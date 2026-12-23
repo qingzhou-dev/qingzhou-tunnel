@@ -33,6 +33,7 @@ export interface AgentCommands {
   download_linux_amd64: string
   download_linux_arm64: string
   download_darwin_arm64: string
+  download_darwin_amd64: string
   download_windows: string
 }
 

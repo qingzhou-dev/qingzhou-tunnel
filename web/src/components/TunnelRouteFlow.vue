@@ -169,7 +169,7 @@ onBeforeUnmount(() => {
             v-else
             class="inline-flex items-center gap-1 font-mono text-[12.5px] font-medium text-[#0051c3] whitespace-nowrap"
           >
-            {{ r.hostname }}<span v-if="r.path_prefix" class="text-[#737373]">{{ r.path_prefix }}</span>
+            {{ r.public_port ? `:${r.public_port} · ${r.hostname}` : `${r.hostname}${r.path_prefix || ''}` }}
           </span>
 
           <span

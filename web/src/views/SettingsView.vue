@@ -357,31 +357,40 @@ onMounted(load)
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">默认根域名</label>
+              <label class="block text-[12.5px] font-medium text-[#595959] mb-1.5">默认根域名</label>
               <input v-model="settings.base_domain" placeholder="example.com" class="input-base font-mono" />
             </div>
             <div>
-              <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">证书申请邮箱（ACME）</label>
+              <label class="block text-[12.5px] font-medium text-[#595959] mb-1.5">证书申请邮箱（ACME）</label>
               <input v-model="settings.acme_email" type="email" placeholder="admin@example.com" class="input-base" />
             </div>
           </div>
 
+          <div>
+            <label class="block text-[12.5px] font-medium text-[#595959] mb-1.5">默认 404 提示文案（可选）</label>
+            <input
+              v-model="settings.default_not_found_msg"
+              placeholder="留空显示默认英文提示，例如：当前域名未绑定任何隧道服务"
+              class="input-base"
+            />
+          </div>
+
           <div class="flex items-center gap-3 pt-1">
             <button type="submit" class="btn-primary">保存设置</button>
-            <span v-if="savedMsg" class="text-[0.9375rem] text-[#0d7a4e]">{{ savedMsg }}</span>
-            <span v-if="saveErr" class="text-[0.9375rem] text-[#b42318]">{{ saveErr }}</span>
+            <span v-if="savedMsg" class="text-[13px] text-[#15803d]">{{ savedMsg }}</span>
+            <span v-if="saveErr" class="text-[13px] text-[#b42318]">{{ saveErr }}</span>
           </div>
         </form>
 
-        <div v-if="fingerprint" class="pt-5 border-t border-[#e2e8f0] space-y-2.5">
+        <div v-if="fingerprint" class="pt-5 border-t border-[#e5e5e5] space-y-2.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-[0.9375rem] font-medium text-[#475569]">隧道通信证书指纹（SHA-256 固定校验）</span>
+            <span class="text-[12.5px] font-medium text-[#595959]">隧道通信证书指纹（SHA-256 固定校验）</span>
             <div class="flex items-center gap-3">
               <button
                 type="button"
                 @click="certConfirmOpen = true"
                 :disabled="!certManaged || certRotating"
-                class="inline-flex items-center gap-1.5 text-[0.9375rem] font-medium text-[#a15c07] hover:text-[#7c4605] disabled:opacity-45 cursor-pointer ui-transition"
+                class="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[#b45309] hover:underline disabled:opacity-45 cursor-pointer"
                 :title="certManaged ? '重新生成隧道 TLS 证书并更新指纹' : '外部指定的证书无法在网页端轮换'"
               >
                 <ShieldAlert class="w-3.5 h-3.5" />
@@ -390,7 +399,7 @@ onMounted(load)
               <button
                 type="button"
                 @click="copyFP"
-                class="inline-flex items-center gap-1.5 text-[0.9375rem] font-medium text-[#0f52ba] hover:text-[#0a3f94] cursor-pointer ui-transition"
+                class="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[#0051c3] hover:text-[#003c91] cursor-pointer"
               >
                 <Check v-if="copied" class="w-3.5 h-3.5" />
                 <Copy v-else class="w-3.5 h-3.5" />
@@ -398,128 +407,128 @@ onMounted(load)
               </button>
             </div>
           </div>
-          <pre class="font-mono text-[0.9375rem] bg-[#f5f7fa] border border-[#e2e8f0] rounded-lg p-3.5 overflow-x-auto text-[#0f172a]">{{ fingerprint }}</pre>
-          <p v-if="certMsg" class="text-[0.9375rem] text-[#0d7a4e]">{{ certMsg }}</p>
-          <p v-if="certErr" class="text-[0.9375rem] text-[#b42318]">{{ certErr }}</p>
+          <pre class="font-mono text-[12px] bg-[#fafafa] border border-[#e5e5e5] rounded-[7px] p-3 overflow-x-auto text-[#1d1d1f]">{{ fingerprint }}</pre>
+          <p v-if="certMsg" class="text-[12.5px] text-[#15803d]">{{ certMsg }}</p>
+          <p v-if="certErr" class="text-[12.5px] text-[#b42318]">{{ certErr }}</p>
         </div>
       </section>
 
-      <section class="xl:col-span-5 bg-white border border-[#e2e8f0] rounded-xl p-6 2xl:p-7 space-y-4">
-        <h2 class="text-[1.143rem] font-semibold text-[#0f172a]">修改管理员密码</h2>
+      <section class="xl:col-span-5 cf-card p-6 space-y-4">
+        <h2 class="text-[15px] font-semibold text-[#1d1d1f]">修改管理员密码</h2>
         <form @submit.prevent="updatePassword" class="space-y-4">
           <div>
-            <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">当前密码</label>
+            <label class="block text-[12.5px] font-medium text-[#595959] mb-1.5">当前密码</label>
             <input v-model="oldPassword" type="password" required autocomplete="current-password" class="input-base" />
           </div>
           <div>
-            <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">新密码（至少 6 位）</label>
+            <label class="block text-[12.5px] font-medium text-[#595959] mb-1.5">新密码（至少 6 位）</label>
             <input v-model="newPassword" type="password" required minlength="6" autocomplete="new-password" class="input-base" />
           </div>
           <div>
-            <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">确认新密码</label>
+            <label class="block text-[12.5px] font-medium text-[#595959] mb-1.5">确认新密码</label>
             <input v-model="confirmPassword" type="password" required minlength="6" autocomplete="new-password" class="input-base" />
           </div>
-          <p v-if="pwErr" class="text-[0.9375rem] text-[#b42318]">{{ pwErr }}</p>
-          <p v-if="pwMsg" class="text-[0.9375rem] text-[#0d7a4e]">{{ pwMsg }}</p>
+          <p v-if="pwErr" class="text-[13px] text-[#b42318]">{{ pwErr }}</p>
+          <p v-if="pwMsg" class="text-[13px] text-[#15803d]">{{ pwMsg }}</p>
           <button type="submit" class="btn-secondary">更新密码</button>
         </form>
       </section>
     </div>
 
     <!-- Database Maintenance & DDL Auto-Migration Section -->
-    <section class="bg-white border border-[#e2e8f0] rounded-xl p-6 2xl:p-7 space-y-6">
+    <section class="cf-card p-6 space-y-5">
       <div class="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 class="text-[1.143rem] font-semibold text-[#0f172a]">数据库维护与结构迁移</h2>
-          <p v-if="dbStats" class="text-[0.9375rem] text-[#475569] mt-0.5">
-            文件路径：<span class="font-mono">{{ dbStats.path }}</span> · 日志模式：预写日志 ({{ dbStats.journal_mode.toUpperCase() }}) · 表结构版本：
-            <span class="font-semibold text-[#0f172a]">第 {{ dbStats.schema_version }} 版</span>
-            <span v-if="dbStats.schema_version === dbStats.latest_schema_version" class="text-[#0d7a4e]">（已自动升级至最新）</span>
+          <h2 class="text-[15px] font-semibold text-[#1d1d1f]">数据库维护与结构迁移</h2>
+          <p v-if="dbStats" class="text-[13px] text-[#595959] mt-0.5">
+            路径：<span class="font-mono">{{ dbStats.path }}</span> · {{ dbStats.journal_mode.toUpperCase() }} · 表结构版本：
+            <span class="font-semibold text-[#1d1d1f]">v{{ dbStats.schema_version }}</span>
+            <span v-if="dbStats.schema_version === dbStats.latest_schema_version" class="text-[#15803d]">（已最新）</span>
           </p>
         </div>
-        <div class="flex flex-wrap items-center gap-2.5">
+        <div class="flex flex-wrap items-center gap-2">
           <button @click="runMigrate" :disabled="dbBusy" class="btn-secondary">
-            <RefreshCw class="w-4 h-4" />
+            <RefreshCw class="w-3.5 h-3.5" />
             <span>检查结构迁移</span>
           </button>
           <button @click="runVacuum" :disabled="dbBusy" class="btn-secondary">
-            <HardDrive class="w-4 h-4" />
+            <HardDrive class="w-3.5 h-3.5" />
             <span>优化压缩</span>
           </button>
           <button @click="runBackup" :disabled="dbBusy" class="btn-primary">
-            <Download class="w-4 h-4" />
-            <span>导出数据库备份</span>
+            <Download class="w-3.5 h-3.5" />
+            <span>导出备份</span>
           </button>
         </div>
       </div>
 
       <div
         v-if="dbStats"
-        class="grid grid-cols-2 sm:grid-cols-4 border border-[#e2e8f0] rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-[#e2e8f0]"
+        class="grid grid-cols-2 sm:grid-cols-4 border border-[#e5e5e5] rounded-[8px] divide-y sm:divide-y-0 sm:divide-x divide-[#e5e5e5]"
       >
         <div class="p-4">
-          <div class="text-[0.9375rem] text-[#475569]">主库大小</div>
-          <div class="mt-1 text-[1.45rem] font-semibold tabular-nums text-[#0f172a]">{{ formatBytes(dbStats.file_size_bytes) }}</div>
+          <div class="text-[12.5px] text-[#595959]">主库大小</div>
+          <div class="mt-1 text-[20px] font-semibold tabular-nums text-[#1d1d1f]">{{ formatBytes(dbStats.file_size_bytes) }}</div>
         </div>
         <div class="p-4">
-          <div class="text-[0.9375rem] text-[#475569]">预写日志大小</div>
-          <div class="mt-1 text-[1.45rem] font-semibold tabular-nums text-[#0f172a]">{{ formatBytes(dbStats.wal_size_bytes) }}</div>
+          <div class="text-[12.5px] text-[#595959]">WAL 日志</div>
+          <div class="mt-1 text-[20px] font-semibold tabular-nums text-[#1d1d1f]">{{ formatBytes(dbStats.wal_size_bytes) }}</div>
         </div>
         <div class="p-4">
-          <div class="text-[0.9375rem] text-[#475569]">数据页 / 空闲页</div>
-          <div class="mt-1 text-[1.45rem] font-semibold tabular-nums text-[#0f172a]">
-            {{ dbStats.page_count }} <span class="text-[0.9375rem] font-normal text-[#64748b]">/ {{ dbStats.freelist_count }}</span>
+          <div class="text-[12.5px] text-[#595959]">数据页 / 空闲页</div>
+          <div class="mt-1 text-[20px] font-semibold tabular-nums text-[#1d1d1f]">
+            {{ dbStats.page_count }} <span class="text-[13px] font-normal text-[#737373]">/ {{ dbStats.freelist_count }}</span>
           </div>
         </div>
         <div class="p-4">
-          <div class="text-[0.9375rem] text-[#475569]">表结构版本</div>
-          <div class="mt-1 text-[1.45rem] font-semibold tabular-nums text-[#0f172a]">
-            v{{ dbStats.schema_version }} <span class="text-[0.9375rem] font-normal text-[#64748b]">/ v{{ dbStats.latest_schema_version }}</span>
+          <div class="text-[12.5px] text-[#595959]">表结构版本</div>
+          <div class="mt-1 text-[20px] font-semibold tabular-nums text-[#1d1d1f]">
+            v{{ dbStats.schema_version }} <span class="text-[13px] font-normal text-[#737373]">/ v{{ dbStats.latest_schema_version }}</span>
           </div>
         </div>
       </div>
 
-      <div v-if="dbStats" class="flex flex-wrap gap-x-6 gap-y-2 text-[0.9375rem] text-[#475569] tabular-nums">
+      <div v-if="dbStats" class="flex flex-wrap gap-x-6 gap-y-2 text-[13px] text-[#595959] tabular-nums">
         <span class="inline-flex items-center gap-1.5">
-          <Database class="w-4 h-4 text-[#64748b]" />
-          用户 <strong class="text-[#0f172a]">{{ dbStats.tables.users || 0 }}</strong>
+          <Database class="w-4 h-4 text-[#737373]" />
+          用户 <strong class="text-[#1d1d1f]">{{ dbStats.tables.users || 0 }}</strong>
         </span>
-        <span>隧道 <strong class="text-[#0f172a]">{{ dbStats.tables.tunnels || 0 }}</strong></span>
-        <span>路由 <strong class="text-[#0f172a]">{{ dbStats.tables.ingress_rules || 0 }}</strong></span>
-        <span>流量指标 <strong class="text-[#0f172a]">{{ dbStats.tables.traffic_metrics_1m || 0 }}</strong></span>
-        <span>审计日志 <strong class="text-[#0f172a]">{{ dbStats.tables.audit_logs || 0 }}</strong></span>
+        <span>隧道 <strong class="text-[#1d1d1f]">{{ dbStats.tables.tunnels || 0 }}</strong></span>
+        <span>路由 <strong class="text-[#1d1d1f]">{{ dbStats.tables.ingress_rules || 0 }}</strong></span>
+        <span>流量指标 <strong class="text-[#1d1d1f]">{{ dbStats.tables.traffic_metrics_1m || 0 }}</strong></span>
+        <span>审计日志 <strong class="text-[#1d1d1f]">{{ dbStats.tables.audit_logs || 0 }}</strong></span>
       </div>
 
       <!-- DDL Migration History -->
-      <div v-if="dbStats?.migrations?.length" class="border border-[#e2e8f0] rounded-xl overflow-hidden">
-        <div class="px-4 py-2.5 bg-[#f5f7fa] border-b border-[#e2e8f0] text-[0.9375rem] font-medium text-[#475569]">
+      <div v-if="dbStats?.migrations?.length" class="border border-[#e5e5e5] rounded-[8px] overflow-hidden">
+        <div class="px-4 py-2.5 bg-[#fafafa] border-b border-[#e5e5e5] text-[12.5px] font-medium text-[#595959]">
           DDL 自动升级迁移记录
         </div>
         <div class="overflow-x-auto">
           <table class="w-full text-left border-collapse">
             <thead>
-              <tr class="text-[0.9375rem] text-[#64748b] border-b border-[#e2e8f0] whitespace-nowrap">
+              <tr class="text-[12.5px] text-[#737373] border-b border-[#e5e5e5] whitespace-nowrap">
                 <th class="py-2.5 px-4 font-medium">版本</th>
                 <th class="py-2.5 px-4 font-medium">迁移说明</th>
                 <th class="py-2.5 px-4 font-medium">校验摘要</th>
                 <th class="py-2.5 px-4 font-medium">应用时间</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-[#e2e8f0] text-[0.9375rem]">
-              <tr v-for="m in dbStats.migrations" :key="m.version">
-                <td class="py-2.5 px-4 font-mono font-medium text-[#0f172a] whitespace-nowrap">v{{ m.version }}</td>
-                <td class="py-2.5 px-4 text-[#0f172a]">{{ m.name }}</td>
-                <td class="py-2.5 px-4 font-mono text-[#64748b] whitespace-nowrap">{{ m.checksum }}</td>
-                <td class="py-2.5 px-4 font-mono text-[#475569] tabular-nums whitespace-nowrap">{{ fmtDate(m.applied_at) }}</td>
+            <tbody class="divide-y divide-[#e5e5e5] text-[13px]">
+              <tr v-for="m in dbStats.migrations" :key="m.version" class="hover:bg-[#fafafa]">
+                <td class="py-2.5 px-4 font-mono font-medium text-[#1d1d1f] whitespace-nowrap">v{{ m.version }}</td>
+                <td class="py-2.5 px-4 text-[#1d1d1f]">{{ m.name }}</td>
+                <td class="py-2.5 px-4 font-mono text-[12px] text-[#737373] whitespace-nowrap">{{ m.checksum }}</td>
+                <td class="py-2.5 px-4 font-mono text-[12px] text-[#595959] tabular-nums whitespace-nowrap">{{ fmtDate(m.applied_at) }}</td>
               </tr>
             </tbody>
           </table>
         </div>
       </div>
 
-      <div class="pt-5 border-t border-[#e2e8f0] flex flex-wrap items-center justify-between gap-4">
+      <div class="pt-4 border-t border-[#e5e5e5] flex flex-wrap items-center justify-between gap-4">
         <div class="flex flex-wrap items-center gap-4">
-          <label class="inline-flex items-center gap-2 text-[0.9375rem] text-[#475569] whitespace-nowrap">
+          <label class="inline-flex items-center gap-2 text-[13px] text-[#595959] whitespace-nowrap">
             <span>清理早于</span>
             <select v-model.number="retentionDays" class="input-base !w-24 py-1.5">
               <option :value="7">7 天</option>
@@ -529,12 +538,12 @@ onMounted(load)
             </select>
             <span>的历史数据：</span>
           </label>
-          <label class="inline-flex items-center gap-2 text-[0.9375rem] text-[#475569] cursor-pointer">
-            <input v-model="cleanMetrics" type="checkbox" class="rounded" />
+          <label class="inline-flex items-center gap-2 text-[13px] text-[#595959] cursor-pointer">
+            <input v-model="cleanMetrics" type="checkbox" />
             <span>流量指标</span>
           </label>
-          <label class="inline-flex items-center gap-2 text-[0.9375rem] text-[#475569] cursor-pointer">
-            <input v-model="cleanAudit" type="checkbox" class="rounded" />
+          <label class="inline-flex items-center gap-2 text-[13px] text-[#595959] cursor-pointer">
+            <input v-model="cleanAudit" type="checkbox" />
             <span>审计日志</span>
           </label>
         </div>
@@ -544,13 +553,13 @@ onMounted(load)
           :disabled="dbBusy || (!cleanMetrics && !cleanAudit)"
           class="btn-secondary text-[#b42318] border-[#fecdca] hover:bg-[#fef3f2] disabled:opacity-45"
         >
-          <Trash2 class="w-4 h-4" />
+          <Trash2 class="w-3.5 h-3.5" />
           <span>执行清理</span>
         </button>
       </div>
 
-      <p v-if="dbMsg" class="text-[0.9375rem] text-[#0d7a4e]">{{ dbMsg }}</p>
-      <p v-if="dbErr" class="text-[0.9375rem] text-[#b42318]">{{ dbErr }}</p>
+      <p v-if="dbMsg" class="text-[13px] text-[#15803d]">{{ dbMsg }}</p>
+      <p v-if="dbErr" class="text-[13px] text-[#b42318]">{{ dbErr }}</p>
     </section>
 
     <ConfirmModal

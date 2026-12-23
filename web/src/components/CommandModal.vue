@@ -15,6 +15,7 @@ type CommandTab =
   | 'download_linux_amd64'
   | 'download_linux_arm64'
   | 'download_darwin_arm64'
+  | 'download_darwin_amd64'
   | 'download_windows'
   | 'cli'
   | 'docker'
@@ -23,7 +24,8 @@ type CommandTab =
 const tabs: { k: CommandTab; label: string }[] = [
   { k: 'download_linux_amd64', label: 'Linux (x64)' },
   { k: 'download_linux_arm64', label: 'Linux (ARM64)' },
-  { k: 'download_darwin_arm64', label: '苹果 macOS' },
+  { k: 'download_darwin_arm64', label: 'macOS (Apple 芯片)' },
+  { k: 'download_darwin_amd64', label: 'macOS (Intel)' },
   { k: 'download_windows', label: 'Windows' },
   { k: 'cli', label: '仅启动命令' },
   { k: 'docker', label: '容器运行' },

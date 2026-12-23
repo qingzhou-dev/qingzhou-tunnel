@@ -28,8 +28,8 @@ func main() {
 	flag.StringVar(&cfg.TLSCertPath, "tls-cert", envOr("QZ_TLS_CERT", ""), "TLS certificate path (manual mode or tunnel cert)")
 	flag.StringVar(&cfg.TLSKeyPath, "tls-key", envOr("QZ_TLS_KEY", ""), "TLS private key path (manual mode or tunnel cert)")
 	flag.StringVar(&cfg.ACMEEmail, "acme-email", envOr("QZ_ACME_EMAIL", ""), "Email address for ACME / Let's Encrypt")
-	flag.StringVar(&cfg.InitialAdmin, "admin-user", envOr("QZ_ADMIN_USER", "admin"), "Initial admin username")
-	flag.StringVar(&cfg.InitialPassword, "admin-password", envOr("QZ_ADMIN_PASSWORD", "qingzhou123"), "Initial admin password (change after login)")
+	flag.StringVar(&cfg.InitialAdmin, "admin-user", envOr("QZ_ADMIN_USER", ""), "Optional headless bootstrap admin username (leave empty for web setup wizard)")
+	flag.StringVar(&cfg.InitialPassword, "admin-password", envOr("QZ_ADMIN_PASSWORD", ""), "Optional headless bootstrap admin password (leave empty for web setup wizard)")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))

@@ -60,6 +60,9 @@ function localizeErrorMessage(raw: string | undefined, status: number): string {
     'replayed request nonce rejected': '检测到重复提交的请求，已被拦截',
     'current password is incorrect': '当前密码不正确',
     'new password must be at least 6 characters': '新密码长度不能少于 6 位',
+    'username must be at least 3 characters': '用户名长度不能少于 3 个字符',
+    'password must be at least 8 characters': '密码长度不能少于 8 个字符',
+    'system is already initialized': '系统已完成初始化，请直接登录',
     'tunnel name is required': '请输入隧道名称',
     'invalid rule payload': '路由配置格式无效',
     'hostname and service_url are required': '公网域名与内网目标地址不能为空',
@@ -104,6 +107,22 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  setupStatus: () =>
+    request<{ initialized: boolean; defaults: Settings }>('/api/v1/setup/status'),
+  completeSetup: (payload: {
+    username: string
+    password: string
+    public_tunnel_addr: string
+    public_edge_url: string
+    base_domain?: string
+    panel_host?: string
+    acme_email?: string
+    tls_mode?: string
+  }) =>
+    request<{ user: User; settings: Settings }>('/api/v1/setup/complete', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   me: () => request<{ user: User }>('/api/v1/auth/me'),
   login: (username: string, password: string) =>
     request<{ user: User }>('/api/v1/auth/login', {

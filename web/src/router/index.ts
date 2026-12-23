@@ -5,6 +5,12 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     {
+      path: '/setup',
+      name: 'setup',
+      component: () => import('@/views/SetupView.vue'),
+      meta: { public: true, setup: true },
+    },
+    {
       path: '/login',
       name: 'login',
       component: () => import('@/views/LoginView.vue'),
@@ -28,6 +34,20 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
+  if (auth.initialized === null) {
+    await auth.checkSetupStatus()
+  }
+  // Force first-run initialization wizard before anything else.
+  if (auth.initialized === false) {
+    if (to.name !== 'setup') {
+      return { name: 'setup' }
+    }
+    return
+  }
+  // Once initialized, lock out /setup.
+  if (to.name === 'setup') {
+    return auth.user ? { name: 'dashboard' } : { name: 'login' }
+  }
   if (!auth.checked) {
     await auth.fetchMe()
   }

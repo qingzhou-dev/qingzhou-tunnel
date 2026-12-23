@@ -21,7 +21,10 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-var ErrNotFound = errors.New("not found")
+var (
+	ErrNotFound           = errors.New("not found")
+	ErrAlreadyInitialized = errors.New("already initialized")
+)
 
 // dummyBcryptHash matches bcrypt.DefaultCost so failed lookups for nonexistent users
 // spend equivalent CPU time and resist timing-based username enumeration.
@@ -81,6 +84,60 @@ func GenerateTunnelToken() (plain, hash, prefix string, err error) {
 	hash = HashToken(plain)
 	prefix = plain[:12] + "..."
 	return plain, hash, prefix, nil
+}
+
+func (s *Store) HasAnyUser(ctx context.Context) (bool, error) {
+	var count int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+func (s *Store) CreateInitialAdmin(ctx context.Context, username, password string) (*User, error) {
+	username = strings.TrimSpace(username)
+	if len(username) < 3 {
+		return nil, errors.New("username must be at least 3 characters")
+	}
+	if len(password) < 8 {
+		return nil, errors.New("password must be at least 8 characters")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var count int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
+		return nil, err
+	}
+	if count > 0 {
+		return nil, ErrAlreadyInitialized
+	}
+
+	now := time.Now().UTC()
+	u := &User{
+		ID:           uuid.NewString(),
+		Username:     username,
+		PasswordHash: string(hash),
+		Role:         "admin",
+		CreatedAt:    now,
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO users (id, username, password_hash, role, created_at) VALUES (?, ?, ?, 'admin', ?)`,
+		u.ID, u.Username, u.PasswordHash, now.Format(time.RFC3339Nano),
+	); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return u, nil
 }
 
 func (s *Store) EnsureAdmin(ctx context.Context, username, password string) error {

@@ -82,9 +82,17 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := st.EnsureAdmin(context.Background(), cfg.InitialAdmin, cfg.InitialPassword); err != nil {
-		_ = st.Close()
-		return nil, fmt.Errorf("ensure admin user: %w", err)
+	if strings.TrimSpace(cfg.InitialPassword) != "" {
+		user := strings.TrimSpace(cfg.InitialAdmin)
+		if user == "" {
+			user = "admin"
+		}
+		if err := st.EnsureAdmin(context.Background(), user, cfg.InitialPassword); err != nil {
+			_ = st.Close()
+			return nil, fmt.Errorf("ensure admin user: %w", err)
+		}
+	} else if hasUser, err := st.HasAnyUser(context.Background()); err == nil && !hasUser {
+		cfg.Logger.Info("first-run mode enabled: open the dashboard to complete initialization wizard")
 	}
 
 	// Persistent TLS certificate for the 7844 dual-stack tunnel port.

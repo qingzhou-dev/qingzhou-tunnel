@@ -87,6 +87,10 @@ func New(st *store.Store, h *hub.Hub, p *proxy.Proxy, ins *inspector.Inspector, 
 func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 
+	// First-run setup wizard (only usable before any admin account exists)
+	mux.HandleFunc("GET /api/v1/setup/status", s.handleSetupStatus)
+	mux.HandleFunc("POST /api/v1/setup/complete", s.handleSetupComplete)
+
 	// Auth
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
@@ -143,6 +147,85 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		"version":        info.Version,
 		"commit":         info.Commit,
 		"online_tunnels": s.hub.OnlineCount(),
+	})
+}
+
+func (s *Server) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
+	initialized, err := s.st.HasAnyUser(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	st, _ := s.st.GetSettings(r.Context(), s.defaults)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"initialized": initialized,
+		"defaults":    st,
+	})
+}
+
+func (s *Server) handleSetupComplete(w http.ResponseWriter, r *http.Request) {
+	if !s.validateReplayHeaders(w, r) {
+		return
+	}
+	initialized, err := s.st.HasAnyUser(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if initialized {
+		writeError(w, http.StatusConflict, "system is already initialized")
+		return
+	}
+
+	var body struct {
+		Username         string `json:"username"`
+		Password         string `json:"password"`
+		PublicTunnelAddr string `json:"public_tunnel_addr"`
+		PublicEdgeURL    string `json:"public_edge_url"`
+		BaseDomain       string `json:"base_domain"`
+		PanelHost        string `json:"panel_host"`
+		ACMEEmail        string `json:"acme_email"`
+		TLSMode          string `json:"tls_mode"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	u, err := s.st.CreateInitialAdmin(r.Context(), body.Username, body.Password)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, store.ErrAlreadyInitialized) {
+			status = http.StatusConflict
+		}
+		writeError(w, status, err.Error())
+		return
+	}
+
+	cur, _ := s.st.GetSettings(r.Context(), s.defaults)
+	if v := strings.TrimSpace(body.PublicTunnelAddr); v != "" {
+		cur.PublicTunnelAddr = v
+	}
+	if v := strings.TrimRight(strings.TrimSpace(body.PublicEdgeURL), "/"); v != "" {
+		cur.PublicEdgeURL = v
+	}
+	cur.BaseDomain = strings.TrimSpace(body.BaseDomain)
+	cur.PanelHost = strings.TrimSpace(body.PanelHost)
+	cur.ACMEEmail = strings.TrimSpace(body.ACMEEmail)
+	if v := strings.TrimSpace(body.TLSMode); v != "" {
+		cur.TLSMode = v
+	}
+	if err := s.st.SaveSettings(r.Context(), cur); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	sess := s.issueSession(w, r, u.ID, u.Username, u.Role)
+	s.audit(r, u.Username, "system.setup_complete", "system", u.ID, "success", "完成首次安装初始化向导")
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"user":       u,
+		"csrf_token": sess.CSRFToken,
+		"settings":   cur,
 	})
 }
 

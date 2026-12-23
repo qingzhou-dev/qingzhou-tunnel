@@ -267,16 +267,16 @@ onMounted(load)
 
         <form @submit.prevent="save" class="space-y-4">
           <div class="grid grid-cols-1 sm:grid-cols-12 gap-4">
-            <div class="sm:col-span-5">
-              <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">公网 IP / 域名</label>
+            <div class="sm:col-span-8">
+              <label class="block text-[12.5px] font-medium text-[#595959] mb-1.5">公网 IP / 域名</label>
               <input
                 v-model="tunnelHost"
                 placeholder="127.0.0.1 或 tunnel.example.com"
                 class="input-base font-mono"
               />
             </div>
-            <div class="sm:col-span-3">
-              <label class="block text-[0.9375rem] font-medium text-[#475569] mb-1.5">隧道接入端口</label>
+            <div class="sm:col-span-4">
+              <label class="block text-[12.5px] font-medium text-[#595959] mb-1.5">隧道接入端口</label>
               <input
                 v-model="tunnelPort"
                 inputmode="numeric"
@@ -284,44 +284,75 @@ onMounted(load)
                 class="input-base font-mono tabular-nums"
               />
             </div>
-            <div class="sm:col-span-4">
-              <div class="flex items-center justify-between gap-2 mb-1.5">
-                <label class="block text-[0.9375rem] font-medium text-[#475569]">
-                  {{ customEdgeMode ? '自定义边缘地址' : '边缘协议与端口' }}
-                </label>
-                <button
-                  type="button"
-                  @click="customEdgeMode = !customEdgeMode; if (customEdgeMode && !customEdgeURL) customEdgeURL = buildEdgeURL(edgeScheme, tunnelHost, edgePort)"
-                  class="text-[0.875rem] text-[#0f52ba] hover:underline cursor-pointer"
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <label class="block text-[12.5px] font-medium text-[#595959]">
+                {{ customEdgeMode ? '自定义边缘地址' : '边缘协议与端口' }}
+              </label>
+              <button
+                type="button"
+                @click="customEdgeMode = !customEdgeMode; if (customEdgeMode && !customEdgeURL) customEdgeURL = buildEdgeURL(edgeScheme, tunnelHost, edgePort)"
+                class="text-[12.5px] font-medium text-[#0051c3] hover:underline cursor-pointer"
+              >
+                {{ customEdgeMode ? '切换回跟随公网 IP' : '使用独立边缘域名' }}
+              </button>
+            </div>
+
+            <div v-if="!customEdgeMode" class="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+              <div class="sm:col-span-6">
+                <div
+                  role="radiogroup"
+                  aria-label="边缘协议"
+                  class="grid grid-cols-2 gap-1 p-1 rounded-[7px] bg-[#f4f4f5] border border-[#e5e5e5]"
                 >
-                  {{ customEdgeMode ? '跟随公网 IP' : '独立地址' }}
-                </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    :aria-checked="edgeScheme === 'http'"
+                    @click="edgeScheme = 'http'; if (edgePort === '443' || !edgePort) edgePort = '80'"
+                    class="py-1.5 rounded-[5px] text-[12.5px] font-mono font-medium cursor-pointer ui-transition"
+                    :class="edgeScheme === 'http' ? 'bg-white text-[#1d1d1f] shadow-xs' : 'text-[#595959] hover:text-[#1d1d1f]'"
+                  >
+                    HTTP
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    :aria-checked="edgeScheme === 'https'"
+                    @click="edgeScheme = 'https'; if (edgePort === '80' || !edgePort) edgePort = '443'"
+                    class="py-1.5 rounded-[5px] text-[12.5px] font-mono font-medium cursor-pointer ui-transition"
+                    :class="edgeScheme === 'https' ? 'bg-white text-[#1d1d1f] shadow-xs' : 'text-[#595959] hover:text-[#1d1d1f]'"
+                  >
+                    HTTPS
+                  </button>
+                </div>
               </div>
-              <div v-if="!customEdgeMode" class="flex items-center gap-2">
-                <select v-model="edgeScheme" aria-label="边缘协议" class="input-base !w-28 font-mono">
-                  <option value="http">http://</option>
-                  <option value="https">https://</option>
-                </select>
+              <div class="sm:col-span-6">
                 <input
                   v-model="edgePort"
                   inputmode="numeric"
-                  placeholder="8000"
+                  :placeholder="edgeScheme === 'https' ? '443' : '80'"
                   aria-label="边缘端口"
                   class="input-base font-mono tabular-nums"
                 />
               </div>
-              <input
-                v-else
-                v-model="customEdgeURL"
-                placeholder="https://edge.example.com"
-                class="input-base font-mono"
-              />
             </div>
+            <input
+              v-else
+              v-model="customEdgeURL"
+              placeholder="https://edge.example.com"
+              class="input-base font-mono"
+            />
           </div>
 
-          <div class="flex flex-wrap gap-x-6 gap-y-1 text-[0.9375rem] text-[#64748b]">
-            <span>客户端隧道连接：<span class="font-mono text-[#0f172a]">{{ combinedTunnelAddr }}</span></span>
-            <span>公网边缘地址：<span class="font-mono text-[#0f172a]">{{ combinedEdgeURL }}</span></span>
+          <div class="rounded-[8px] bg-[#fafafa] border border-[#e5e5e5] p-3 text-[12px] space-y-1 font-mono text-[#595959]">
+            <div>客户端隧道连接：<span class="text-[#1d1d1f]">{{ combinedTunnelAddr }}</span></div>
+            <div>公网边缘地址：<span class="text-[#1d1d1f]">{{ combinedEdgeURL }}</span></div>
+            <div class="font-sans text-[11.5px] text-[#737373] pt-0.5">
+              边缘地址用于业务域名外链与 access tcp 命令；客户端下载和一键升级自动复用当前管理后台端口。
+            </div>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">

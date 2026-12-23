@@ -117,6 +117,8 @@ export interface Rule {
   path_prefix: string
   service_url: string
   protocol: 'http' | 'https' | 'tcp' | 'ssh'
+  public_port?: number
+  listen_error?: string
   host_override: string
   origin_tls_verify: boolean
   enabled: boolean

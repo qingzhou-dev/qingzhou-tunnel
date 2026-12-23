@@ -63,6 +63,7 @@ function localizeErrorMessage(raw: string | undefined, status: number): string {
     'username must be at least 3 characters': '用户名长度不能少于 3 个字符',
     'password must be at least 8 characters': '密码长度不能少于 8 个字符',
     'system is already initialized': '系统已完成初始化，请直接登录',
+    'public_port must be between 1 and 65535': '公网直连端口必须在 1 到 65535 之间',
     'tunnel name is required': '请输入隧道名称',
     'invalid rule payload': '路由配置格式无效',
     'hostname and service_url are required': '公网域名与内网目标地址不能为空',
@@ -221,6 +222,7 @@ export const api = {
   agentDownloads: () =>
     request<{
       edge_url: string
+      admin_url?: string
       version: string
       commit: string
       build_time?: string

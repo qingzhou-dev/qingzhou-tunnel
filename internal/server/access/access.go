@@ -32,6 +32,23 @@ func New() *Enforcer {
 	}
 }
 
+// CheckTCP enforces IP allowlist and rate limit policies on raw public TCP listeners.
+func (e *Enforcer) CheckTCP(rule store.Rule, clientIP string) Result {
+	p := rule.Access
+	if p.RateLimitRPS > 0 {
+		lim := e.getLimiter(rule.ID+"|"+clientIP, p.RateLimitRPS)
+		if !lim.Allow() {
+			return Result{Allowed: false, Status: http.StatusTooManyRequests, Reason: "rate limit exceeded"}
+		}
+	}
+	if p.Mode == protocol.AccessIPAllowlist {
+		if !ipAllowed(clientIP, p.IPAllowlist) {
+			return Result{Allowed: false, Status: http.StatusForbidden, Reason: "client IP not in allowlist"}
+		}
+	}
+	return Result{Allowed: true}
+}
+
 func (e *Enforcer) Check(r *http.Request, rule store.Rule, clientIP string) Result {
 	p := rule.Access
 

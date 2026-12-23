@@ -112,6 +112,13 @@ var ddlMigrations = []ddlMigration{
 			`ALTER TABLE tunnels ADD COLUMN token_plain TEXT NOT NULL DEFAULT '';`,
 		},
 	},
+	{
+		Version: 5,
+		Name:    "路由表新增公网直连 TCP 监听端口字段（public_port）",
+		Stmts: []string{
+			`ALTER TABLE ingress_rules ADD COLUMN public_port INTEGER NOT NULL DEFAULT 0;`,
+		},
+	},
 }
 
 func LatestSchemaVersion() int {

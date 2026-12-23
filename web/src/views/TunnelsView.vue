@@ -46,7 +46,7 @@ async function load() {
 async function openDownloadModal() {
   downloadOpen.value = true
   const res = await api.agentDownloads()
-  downloadEdgeURL.value = res.edge_url
+  downloadEdgeURL.value = res.admin_url || window.location.origin
   downloadVersion.value = res.version || ''
   downloadCommit.value = res.commit || ''
   downloadPlatforms.value = res.platforms

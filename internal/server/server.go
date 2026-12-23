@@ -82,6 +82,12 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	if key, err := store.LoadOrGenerateSecretKey(filepath.Join(cfg.DataDir, "secret.key")); err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("prepare secret key: %w", err)
+	} else {
+		st.SetSecretKey(key)
+	}
 	if strings.TrimSpace(cfg.InitialPassword) != "" {
 		user := strings.TrimSpace(cfg.InitialAdmin)
 		if user == "" {
@@ -345,6 +351,7 @@ func (s *Server) Run(ctx context.Context) error {
 	for _, ln := range tunnelListeners {
 		_ = ln.Close()
 	}
+	s.proxy.Close()
 	wg.Wait()
 	return nil
 }

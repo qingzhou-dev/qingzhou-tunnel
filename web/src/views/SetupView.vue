@@ -285,6 +285,9 @@ async function finish() {
           <div class="rounded-[8px] bg-[#fafafa] border border-[#e5e5e5] p-3 text-[12px] space-y-1 font-mono text-[#595959]">
             <div>Agent 接入地址：<span class="text-[#1d1d1f]">{{ publicTunnelAddr }}</span></div>
             <div>TCP/SSH 边缘地址：<span class="text-[#1d1d1f]">{{ publicEdgeURL }}</span></div>
+            <div class="font-sans text-[11.5px] text-[#737373] pt-0.5">
+              边缘地址仅用于业务域名外链与 access tcp；客户端下载自动跟随当前管理后台端口。
+            </div>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">

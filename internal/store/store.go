@@ -35,8 +35,16 @@ func init() {
 }
 
 type Store struct {
-	db   *sql.DB
-	path string
+	db        *sql.DB
+	path      string
+	secretKey []byte
+}
+
+// SetSecretKey configures the AES-256-GCM key used to encrypt copyable tunnel tokens at rest.
+func (s *Store) SetSecretKey(key []byte) {
+	if len(key) == 32 {
+		s.secretKey = append([]byte(nil), key...)
+	}
 }
 
 func Open(path string) (*Store, error) {
@@ -228,10 +236,14 @@ func (s *Store) CreateTunnel(ctx context.Context, name, description string) (*Tu
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
+	storedToken, err := encryptSecret(s.secretKey, plain)
+	if err != nil {
+		return nil, "", err
+	}
 	_, err = s.db.ExecContext(ctx,
 		`INSERT INTO tunnels (id, name, description, token_hash, token_prefix, token_plain, status, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, 'offline', ?, ?)`,
-		t.ID, t.Name, t.Description, t.TokenHash, t.TokenPrefix, plain, nowStr, nowStr,
+		t.ID, t.Name, t.Description, t.TokenHash, t.TokenPrefix, storedToken, nowStr, nowStr,
 	)
 	if err != nil {
 		return nil, "", err
@@ -344,14 +356,18 @@ func (s *Store) GetTunnelToken(ctx context.Context, id string) (*Tunnel, string,
 	if err != nil {
 		return nil, "", err
 	}
-	var plain sql.NullString
-	if err := s.db.QueryRowContext(ctx, `SELECT token_plain FROM tunnels WHERE id = ?`, id).Scan(&plain); err != nil {
+	var raw sql.NullString
+	if err := s.db.QueryRowContext(ctx, `SELECT token_plain FROM tunnels WHERE id = ?`, id).Scan(&raw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, "", ErrNotFound
 		}
 		return nil, "", err
 	}
-	return t, plain.String, nil
+	plain, err := decryptSecret(s.secretKey, raw.String)
+	if err != nil {
+		return nil, "", err
+	}
+	return t, plain, nil
 }
 
 func (s *Store) RotateTunnelToken(ctx context.Context, id string) (*Tunnel, string, error) {
@@ -359,10 +375,14 @@ func (s *Store) RotateTunnelToken(ctx context.Context, id string) (*Tunnel, stri
 	if err != nil {
 		return nil, "", err
 	}
+	storedToken, err := encryptSecret(s.secretKey, plain)
+	if err != nil {
+		return nil, "", err
+	}
 	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE tunnels SET token_hash = ?, token_prefix = ?, token_plain = ?, updated_at = ? WHERE id = ?`,
-		hash, prefix, plain, nowStr, id,
+		hash, prefix, storedToken, nowStr, id,
 	)
 	if err != nil {
 		return nil, "", err
@@ -434,12 +454,46 @@ func normalizeRule(r *Rule) {
 	if r.Priority == 0 {
 		r.Priority = 100
 	}
+	if r.Protocol != protocol.RuleProtocolTCP && r.Protocol != protocol.RuleProtocolSSH {
+		r.PublicPort = 0
+	}
+}
+
+func (s *Store) validatePublicPort(ctx context.Context, r *Rule, excludeID string) error {
+	if r.PublicPort == 0 {
+		return nil
+	}
+	if r.Protocol != protocol.RuleProtocolTCP && r.Protocol != protocol.RuleProtocolSSH {
+		r.PublicPort = 0
+		return nil
+	}
+	if r.PublicPort < 1 || r.PublicPort > 65535 {
+		return errors.New("public_port must be between 1 and 65535")
+	}
+	if !r.Enabled {
+		return nil
+	}
+	var count int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM ingress_rules WHERE enabled = 1 AND public_port = ? AND id != ?`,
+		r.PublicPort, excludeID,
+	).Scan(&count)
+	if err != nil {
+		return err
+	}
+	if count > 0 {
+		return fmt.Errorf("public port %d is already in use by another enabled route", r.PublicPort)
+	}
+	return nil
 }
 
 func (s *Store) CreateRule(ctx context.Context, r *Rule) (*Rule, error) {
 	normalizeRule(r)
 	if r.TunnelID == "" || r.Hostname == "" || r.ServiceURL == "" {
 		return nil, errors.New("tunnel_id, hostname and service_url are required")
+	}
+	if err := s.validatePublicPort(ctx, r, ""); err != nil {
+		return nil, err
 	}
 	if _, err := s.GetTunnel(ctx, r.TunnelID); err != nil {
 		return nil, err
@@ -455,9 +509,9 @@ func (s *Store) CreateRule(ctx context.Context, r *Rule) (*Rule, error) {
 	r.UpdatedAt = now
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO ingress_rules
-			(id, tunnel_id, priority, hostname, path_prefix, service_url, protocol, host_override, origin_tls_verify, enabled, access_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.ID, r.TunnelID, r.Priority, r.Hostname, r.PathPrefix, r.ServiceURL, string(r.Protocol),
+			(id, tunnel_id, priority, hostname, path_prefix, service_url, protocol, public_port, host_override, origin_tls_verify, enabled, access_json, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ID, r.TunnelID, r.Priority, r.Hostname, r.PathPrefix, r.ServiceURL, string(r.Protocol), r.PublicPort,
 		r.HostOverride, boolToInt(r.OriginTLSVerify), boolToInt(r.Enabled), string(accessBytes), nowStr, nowStr,
 	)
 	if err != nil {
@@ -472,7 +526,7 @@ func (s *Store) scanRule(scanner interface{ Scan(...any) error }) (*Rule, error)
 	var verify, enabled int
 	if err := scanner.Scan(
 		&r.ID, &r.TunnelID, &r.TunnelName, &r.Priority, &r.Hostname, &r.PathPrefix,
-		&r.ServiceURL, &proto, &r.HostOverride, &verify, &enabled, &accessJSON, &createdStr, &updatedStr,
+		&r.ServiceURL, &proto, &r.PublicPort, &r.HostOverride, &verify, &enabled, &accessJSON, &createdStr, &updatedStr,
 	); err != nil {
 		return nil, err
 	}
@@ -492,7 +546,7 @@ func (s *Store) scanRule(scanner interface{ Scan(...any) error }) (*Rule, error)
 
 const ruleSelectSQL = `
 	SELECT r.id, r.tunnel_id, t.name, r.priority, r.hostname, r.path_prefix,
-	       r.service_url, r.protocol, r.host_override, r.origin_tls_verify, r.enabled,
+	       r.service_url, r.protocol, r.public_port, r.host_override, r.origin_tls_verify, r.enabled,
 	       r.access_json, r.created_at, r.updated_at
 	FROM ingress_rules r
 	JOIN tunnels t ON t.id = r.tunnel_id
@@ -551,6 +605,9 @@ func (s *Store) ListEnabledRules(ctx context.Context) ([]Rule, error) {
 
 func (s *Store) UpdateRule(ctx context.Context, id string, r *Rule) (*Rule, error) {
 	normalizeRule(r)
+	if err := s.validatePublicPort(ctx, r, id); err != nil {
+		return nil, err
+	}
 	accessBytes, err := json.Marshal(r.Access)
 	if err != nil {
 		return nil, err
@@ -559,11 +616,11 @@ func (s *Store) UpdateRule(ctx context.Context, id string, r *Rule) (*Rule, erro
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE ingress_rules SET
 			tunnel_id = ?, priority = ?, hostname = ?, path_prefix = ?, service_url = ?,
-			protocol = ?, host_override = ?, origin_tls_verify = ?, enabled = ?,
+			protocol = ?, public_port = ?, host_override = ?, origin_tls_verify = ?, enabled = ?,
 			access_json = ?, updated_at = ?
 		WHERE id = ?`,
 		r.TunnelID, r.Priority, r.Hostname, r.PathPrefix, r.ServiceURL,
-		string(r.Protocol), r.HostOverride, boolToInt(r.OriginTLSVerify), boolToInt(r.Enabled),
+		string(r.Protocol), r.PublicPort, r.HostOverride, boolToInt(r.OriginTLSVerify), boolToInt(r.Enabled),
 		string(accessBytes), nowStr, id,
 	)
 	if err != nil {

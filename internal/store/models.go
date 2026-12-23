@@ -55,6 +55,8 @@ type Rule struct {
 	PathPrefix      string                `json:"path_prefix"`
 	ServiceURL      string                `json:"service_url"`
 	Protocol        protocol.RuleProtocol `json:"protocol"`
+	PublicPort      int                   `json:"public_port"`
+	ListenError     string                `json:"listen_error,omitempty"`
 	HostOverride    string                `json:"host_override"`
 	OriginTLSVerify bool                  `json:"origin_tls_verify"`
 	Enabled         bool                  `json:"enabled"`

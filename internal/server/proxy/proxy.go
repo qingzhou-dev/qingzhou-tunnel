@@ -31,6 +31,7 @@ type Proxy struct {
 	hub       *hub.Hub
 	access    *access.Enforcer
 	inspector *inspector.Inspector
+	tcpMgr    *TCPManager
 
 	mu    sync.RWMutex
 	rules []store.Rule
@@ -42,10 +43,11 @@ func New(st *store.Store, h *hub.Hub, acc *access.Enforcer, ins *inspector.Inspe
 		hub:       h,
 		access:    acc,
 		inspector: ins,
+		tcpMgr:    NewTCPManager(h, acc, ins, nil),
 	}
 }
 
-// Reload refreshes the in-memory routing table from SQLite.
+// Reload refreshes the in-memory routing table and reconciles direct public TCP listeners.
 func (p *Proxy) Reload(ctx context.Context) error {
 	rules, err := p.st.ListEnabledRules(ctx)
 	if err != nil {
@@ -54,7 +56,23 @@ func (p *Proxy) Reload(ctx context.Context) error {
 	p.mu.Lock()
 	p.rules = rules
 	p.mu.Unlock()
+	p.tcpMgr.Sync(rules)
 	return nil
+}
+
+// Close shuts down all direct public TCP listeners.
+func (p *Proxy) Close() {
+	p.tcpMgr.Close()
+}
+
+// CheckPortAvailable checks whether a public direct TCP port can be bound on this host.
+func (p *Proxy) CheckPortAvailable(port, currentOwnedPort int) error {
+	return p.tcpMgr.CheckPortAvailable(port, currentOwnedPort)
+}
+
+// TCPListenerErrors returns bind errors for any enabled direct TCP rules that failed to listen.
+func (p *Proxy) TCPListenerErrors() map[int]string {
+	return p.tcpMgr.ListenerErrors()
 }
 
 // MatchHost checks if a hostname has an active route (used by ACME On-Demand TLS).

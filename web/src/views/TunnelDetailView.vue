@@ -57,6 +57,8 @@ const trafficShortLabel = computed(() => {
 const windowBytesOut = computed(() => trafficPoints.value.reduce((acc, p) => acc + (p.bytes_out || 0), 0))
 const windowBytesIn = computed(() => trafficPoints.value.reduce((acc, p) => acc + (p.bytes_in || 0), 0))
 const edgeURL = ref('http://127.0.0.1:8000')
+const tunnelHostOnly = ref('127.0.0.1')
+const adminOrigin = computed(() => (typeof window !== 'undefined' ? window.location.origin : edgeURL.value))
 const loading = ref(true)
 const loadErr = ref('')
 
@@ -90,12 +92,13 @@ const confirmState = ref<{
 const ruleDialogOpen = ref(false)
 const editingRuleId = ref('')
 const ruleFormErr = ref('')
-const tcpModal = ref<{ hostname: string; protocol: string; cmd: string; sshCmd: string } | null>(null)
+const tcpModal = ref<{ hostname: string; protocol: string; publicPort: number; directAddr: string; cmd: string; sshCmd: string } | null>(null)
 
 const emptyRuleForm = () => ({
   hostname: '',
   path_prefix: '',
   protocol: 'http' as 'http' | 'https' | 'tcp' | 'ssh',
+  public_port: 0,
   service_url: 'http://127.0.0.1:3000',
   host_override: '',
   origin_tls_verify: true,
@@ -123,6 +126,9 @@ async function loadAll() {
     rules.value = rRes.rules
     trafficPoints.value = tsRes.points
     if (sRes.settings.public_edge_url) edgeURL.value = sRes.settings.public_edge_url
+    if (sRes.settings.public_tunnel_addr) {
+      tunnelHostOnly.value = sRes.settings.public_tunnel_addr.split(':')[0] || '127.0.0.1'
+    }
     loadErr.value = ''
   } catch (e) {
     loadErr.value = e instanceof Error ? e.message : '加载隧道失败'
@@ -260,6 +266,25 @@ function askDeleteTunnel() {
   }
 }
 
+const DEFAULT_TARGETS: Record<'http' | 'https' | 'tcp' | 'ssh', string> = {
+  http: 'http://127.0.0.1:3000',
+  https: 'https://127.0.0.1:8443',
+  tcp: 'tcp://127.0.0.1:3389',
+  ssh: 'ssh://127.0.0.1:22',
+}
+
+function onProtocolChange() {
+  const cur = ruleForm.value.service_url.trim()
+  const isDefault = !cur || Object.values(DEFAULT_TARGETS).includes(cur)
+  if (isDefault) {
+    ruleForm.value.service_url = DEFAULT_TARGETS[ruleForm.value.protocol]
+  } else if (/^(http|https|tcp|ssh):\/\//i.test(cur)) {
+    ruleForm.value.service_url = cur.replace(/^(http|https|tcp|ssh):\/\//i, `${ruleForm.value.protocol}://`)
+  } else {
+    ruleForm.value.service_url = `${ruleForm.value.protocol}://${cur}`
+  }
+}
+
 function openCreateRule() {
   editingRuleId.value = ''
   ruleFormErr.value = ''
@@ -274,6 +299,7 @@ function openEditRule(r: Rule) {
     hostname: r.hostname,
     path_prefix: r.path_prefix,
     protocol: r.protocol,
+    public_port: r.public_port || 0,
     service_url: r.service_url,
     host_override: r.host_override,
     origin_tls_verify: r.origin_tls_verify,
@@ -297,6 +323,10 @@ async function saveRule() {
     hostname: ruleForm.value.hostname.trim(),
     path_prefix: ruleForm.value.path_prefix.trim(),
     protocol: ruleForm.value.protocol,
+    public_port:
+      ruleForm.value.protocol === 'tcp' || ruleForm.value.protocol === 'ssh'
+        ? Number(ruleForm.value.public_port) || 0
+        : 0,
     service_url: ruleForm.value.service_url.trim(),
     host_override: ruleForm.value.host_override.trim(),
     origin_tls_verify: ruleForm.value.origin_tls_verify,
@@ -347,9 +377,10 @@ function askDeleteRule(r: Rule) {
 
 function openTCPHelper(r: Rule) {
   const keyArg = r.access.mode === 'api_key' && r.access.api_key ? ` --api-key ${r.access.api_key}` : ''
-  const cmd = `qingzhou-agent access tcp --edge ${edgeURL.value} --hostname ${r.hostname} --listen 127.0.0.1:2222${keyArg}`
+  const cmd = `qingzhou-agent access tcp --edge ${edgeURL.value} --hostname ${r.hostname} --listen 127.0.0.1:13389${keyArg}`
   const sshCmd = `ssh -o ProxyCommand="qingzhou-agent access tcp --edge ${edgeURL.value} --hostname ${r.hostname} --stdio${keyArg}" user@${r.hostname}`
-  tcpModal.value = { hostname: r.hostname, protocol: r.protocol, cmd, sshCmd }
+  const directAddr = r.public_port ? `${tunnelHostOnly.value}:${r.public_port}` : ''
+  tcpModal.value = { hostname: r.hostname, protocol: r.protocol, publicPort: r.public_port || 0, directAddr, cmd, sshCmd }
 }
 
 function externalHref(r: Rule): string | null {
@@ -537,7 +568,7 @@ onBeforeUnmount(() => {
             <div class="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#e5e5e5]">
               <div class="p-5">
                 <div class="flex items-center gap-1 text-[12.5px] text-[#595959]">
-                  <span>活动副本</span>
+                  <span>在线实例</span>
                   <Info class="w-3.5 h-3.5 text-[#a1a1aa]" />
                 </div>
                 <div class="mt-2.5 text-[24px] font-semibold tracking-tight text-[#1d1d1f] tabular-nums">
@@ -613,12 +644,13 @@ onBeforeUnmount(() => {
             <BandwidthChart :points="trafficPoints" />
           </section>
 
-          <!-- 2. 副本 / 连接实例卡片 -->
+          <!-- 2. 连接实例卡片 -->
           <section class="cf-card overflow-hidden">
             <div class="px-5 py-3.5 border-b border-[#e5e5e5] flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-center gap-2">
-                <h2 class="text-[14px] font-semibold text-[#1d1d1f]">副本</h2>
+                <h2 class="text-[14px] font-semibold text-[#1d1d1f]">连接实例</h2>
                 <span class="text-[12px] text-[#737373] tabular-nums">{{ tunnel.status === 'online' ? '1 在线' : '0 在线' }}</span>
+                <span class="hidden sm:inline text-[11.5px] text-[#a1a1aa]">· 同一隧道保持 1 条活跃连接</span>
               </div>
               <div class="flex items-center gap-2">
                 <button
@@ -635,7 +667,7 @@ onBeforeUnmount(() => {
                   class="btn-secondary text-[13px] py-1.5 px-3"
                 >
                   <Plus class="w-3.5 h-3.5" />
-                  <span>添加副本</span>
+                  <span>部署客户端</span>
                 </button>
               </div>
             </div>
@@ -644,7 +676,7 @@ onBeforeUnmount(() => {
               <table class="w-full text-left border-collapse">
                 <thead>
                   <tr class="bg-[#fafafa] text-[12.5px] text-[#595959] border-b border-[#e5e5e5] whitespace-nowrap">
-                    <th class="py-2.5 px-5 font-medium">副本 ID</th>
+                    <th class="py-2.5 px-5 font-medium">实例 ID</th>
                     <th class="py-2.5 px-3 font-medium">主机名</th>
                     <th class="py-2.5 px-3 font-medium">源站 IP</th>
                     <th class="py-2.5 px-3 font-medium">传输通道</th>
@@ -657,7 +689,7 @@ onBeforeUnmount(() => {
                 <tbody class="divide-y divide-[#e5e5e5] text-[13px]">
                   <tr v-if="tunnel.status !== 'online'">
                     <td colspan="8" class="py-10 px-5 text-center text-[#737373]">
-                      当前没有在线客户端实例。点击右上角「添加副本」获取启动命令，或确认内网 <code class="font-mono text-[#1d1d1f]">qingzhou-agent</code> 是否正常运行。
+                      当前没有在线客户端实例。点击右上角「部署客户端」获取启动命令，或确认内网 <code class="font-mono text-[#1d1d1f]">qingzhou-agent</code> 是否正常运行。
                     </td>
                   </tr>
                   <tr v-else class="hover:bg-[#fafafa]">
@@ -714,10 +746,10 @@ onBeforeUnmount(() => {
             >
               <span class="text-[12.5px] text-[#92400e]">
                 检测到客户端版本可升级（v{{ tunnel.client_version?.replace(/^v/, '') }} → v{{ tunnel.latest_agent_version }}）：
-                <code class="font-mono ml-1">qingzhou-agent upgrade --edge {{ edgeURL }}</code>
+                <code class="font-mono ml-1">qingzhou-agent upgrade --edge {{ adminOrigin }}</code>
               </span>
               <button
-                @click="copy('upgrade-cmd', `qingzhou-agent upgrade --edge ${edgeURL}`)"
+                @click="copy('upgrade-cmd', `qingzhou-agent upgrade --edge ${adminOrigin}`)"
                 class="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#b45309] hover:underline cursor-pointer"
               >
                 <Check v-if="copiedKey === 'upgrade-cmd'" class="w-3.5 h-3.5" />
@@ -954,6 +986,14 @@ onBeforeUnmount(() => {
                       <Globe v-else class="w-3 h-3" />
                       <span>{{ protocolBadge(r.protocol) }}</span>
                     </span>
+                    <span
+                      v-if="r.public_port"
+                      class="ml-1.5 inline-flex items-center px-2 py-0.5 rounded-full font-mono text-[11.5px] font-medium"
+                      :class="r.listen_error ? 'bg-[#fef3f2] text-[#b42318]' : 'bg-[#eff6ff] text-[#0051c3]'"
+                      :title="r.listen_error || `公网直连端口 :${r.public_port}`"
+                    >
+                      {{ r.listen_error ? `端口异常 :${r.public_port}` : `直连 :${r.public_port}` }}
+                    </span>
                   </td>
                   <td class="py-3.5 px-4 font-mono text-[12.5px] text-[#595959] whitespace-nowrap">{{ r.service_url }}</td>
                   <td class="py-3.5 px-4 text-[13px] text-[#595959] whitespace-nowrap">
@@ -1098,7 +1138,7 @@ onBeforeUnmount(() => {
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label class="block text-[12.5px] font-medium text-[#595959] mb-1">协议类型</label>
-              <select v-model="ruleForm.protocol" class="input-base">
+              <select v-model="ruleForm.protocol" @change="onProtocolChange" class="input-base">
                 <option value="http">网页服务 (HTTP / WebSocket)</option>
                 <option value="https">加密源站 (HTTPS)</option>
                 <option value="tcp">通用端口穿透 (TCP)</option>
@@ -1127,9 +1167,33 @@ onBeforeUnmount(() => {
             <input
               v-model="ruleForm.service_url"
               required
-              :placeholder="ruleForm.protocol === 'ssh' ? 'ssh://127.0.0.1:22' : ruleForm.protocol === 'tcp' ? 'tcp://127.0.0.1:5432' : 'http://127.0.0.1:3000'"
+              :placeholder="ruleForm.protocol === 'ssh' ? 'ssh://127.0.0.1:22' : ruleForm.protocol === 'tcp' ? 'tcp://127.0.0.1:3389' : 'http://127.0.0.1:3000'"
               class="input-base font-mono"
             />
+          </div>
+
+          <div v-if="ruleForm.protocol === 'tcp' || ruleForm.protocol === 'ssh'" class="rounded-[8px] bg-[#fafafa] border border-[#e5e5e5] p-3.5 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-[12.5px] font-medium text-[#1d1d1f]">公网直连端口（可选）</label>
+              <span class="text-[11.5px] text-[#737373]">留空则仅走 access tcp 安全代理</span>
+            </div>
+            <input
+              v-model.number="ruleForm.public_port"
+              type="number"
+              min="0"
+              max="65535"
+              placeholder="例如：13389（RDP）/ 2222（SSH），0 表示不开启"
+              class="input-base font-mono tabular-nums"
+            />
+            <p class="text-[12px] text-[#737373]">
+              填写后可直接连接 <code class="font-mono text-[#1d1d1f]">{{ tunnelHostOnly }}:{{ ruleForm.public_port || '端口' }}</code>，无需在访问端安装客户端。
+            </p>
+            <p
+              v-if="ruleForm.public_port > 0 && (ruleForm.access_mode === 'basic_auth' || ruleForm.access_mode === 'api_key')"
+              class="text-[12px] text-[#b45309] bg-[#fef3c7]/60 border border-[#fde68a] rounded-[6px] px-2.5 py-1.5"
+            >
+              注意：公网直连模式为裸 TCP，不会校验 Basic Auth 或 API Key；直连保护请改用「IP 白名单」或「限流」。
+            </p>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1200,9 +1264,20 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <div class="p-5 space-y-4">
+          <div v-if="tcpModal.directAddr">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-[12.5px] font-medium text-[#1d1d1f]">方式一：公网直连（无需安装客户端）</span>
+              <button @click="copy('direct', tcpModal.directAddr)" class="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#0051c3] cursor-pointer">
+                <Check v-if="copiedKey === 'direct'" class="w-3.5 h-3.5" />
+                <Copy v-else class="w-3.5 h-3.5" />
+                <span>{{ copiedKey === 'direct' ? '已复制' : '复制' }}</span>
+              </button>
+            </div>
+            <pre class="font-mono text-[12px] bg-[#eff6ff] text-[#0051c3] border border-[#bfdbfe] rounded-[7px] p-3 overflow-x-auto">{{ tcpModal.directAddr }}</pre>
+          </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <span class="text-[12.5px] font-medium text-[#595959]">本地端口映射</span>
+              <span class="text-[12.5px] font-medium text-[#595959]">{{ tcpModal.directAddr ? '方式二：本地代理映射（access tcp）' : '本地端口映射' }}</span>
               <button @click="copy('tcp', tcpModal.cmd)" class="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#0051c3] cursor-pointer">
                 <Check v-if="copiedKey === 'tcp'" class="w-3.5 h-3.5" />
                 <Copy v-else class="w-3.5 h-3.5" />

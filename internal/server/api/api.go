@@ -534,7 +534,7 @@ func (s *Server) handleCreateTunnel(w http.ResponseWriter, r *http.Request, sess
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"tunnel":   t,
 		"token":    token,
-		"commands": s.buildAgentCommands(settings, token, t.Name),
+		"commands": s.buildAgentCommands(settings, adminOriginFromRequest(r), token, t.Name),
 	})
 }
 
@@ -626,7 +626,7 @@ func (s *Server) handleGetTunnelToken(w http.ResponseWriter, r *http.Request, _ 
 	var commands map[string]string
 	if available {
 		settings, _ := s.st.GetSettings(r.Context(), s.defaults)
-		commands = s.buildAgentCommands(settings, token, t.Name)
+		commands = s.buildAgentCommands(settings, adminOriginFromRequest(r), token, t.Name)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"tunnel":          t,
@@ -653,7 +653,7 @@ func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request, sess 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"tunnel":   t,
 		"token":    token,
-		"commands": s.buildAgentCommands(settings, token, t.Name),
+		"commands": s.buildAgentCommands(settings, adminOriginFromRequest(r), token, t.Name),
 	})
 }
 
@@ -675,6 +675,14 @@ func (s *Server) handleListRules(w http.ResponseWriter, r *http.Request, _ sessi
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	errs := s.proxy.TCPListenerErrors()
+	for i := range rules {
+		if rules[i].Enabled && rules[i].PublicPort > 0 {
+			if msg, ok := errs[rules[i].PublicPort]; ok {
+				rules[i].ListenError = msg
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"rules": rules})
 }
 
@@ -686,12 +694,21 @@ func (s *Server) handleCreateRule(w http.ResponseWriter, r *http.Request, sess s
 		writeError(w, http.StatusBadRequest, "invalid rule payload")
 		return
 	}
+	if body.Enabled && body.PublicPort > 0 && (body.Protocol == protocol.RuleProtocolTCP || body.Protocol == protocol.RuleProtocolSSH) {
+		if err := s.proxy.CheckPortAvailable(body.PublicPort, 0); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	created, err := s.st.CreateRule(r.Context(), &body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	_ = s.proxy.Reload(r.Context())
+	if msg, ok := s.proxy.TCPListenerErrors()[created.PublicPort]; ok && created.Enabled && created.PublicPort > 0 {
+		created.ListenError = msg
+	}
 	s.hub.PushConfig(r.Context(), created.TunnelID)
 	s.audit(r, sess.Username, "rule.create", "rule", created.ID, "success",
 		fmt.Sprintf("新增路由 %s%s -> %s", created.Hostname, created.PathPrefix, created.ServiceURL))
@@ -714,12 +731,25 @@ func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request, sess s
 		writeError(w, http.StatusBadRequest, "invalid rule payload")
 		return
 	}
+	prevOwnedPort := 0
+	if prev.Enabled {
+		prevOwnedPort = prev.PublicPort
+	}
+	if body.Enabled && body.PublicPort > 0 && (body.Protocol == protocol.RuleProtocolTCP || body.Protocol == protocol.RuleProtocolSSH) {
+		if err := s.proxy.CheckPortAvailable(body.PublicPort, prevOwnedPort); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	updated, err := s.st.UpdateRule(r.Context(), id, &body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	_ = s.proxy.Reload(r.Context())
+	if msg, ok := s.proxy.TCPListenerErrors()[updated.PublicPort]; ok && updated.Enabled && updated.PublicPort > 0 {
+		updated.ListenError = msg
+	}
 	s.hub.PushConfig(r.Context(), updated.TunnelID)
 	if prev.TunnelID != updated.TunnelID {
 		s.hub.PushConfig(r.Context(), prev.TunnelID)
@@ -883,14 +913,11 @@ func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request, _ s
 }
 
 func (s *Server) handleAgentDownloads(w http.ResponseWriter, r *http.Request, _ sessionInfo) {
-	st, _ := s.st.GetSettings(r.Context(), s.defaults)
-	edgeBase := strings.TrimRight(st.PublicEdgeURL, "/")
-	if edgeBase == "" {
-		edgeBase = "http://127.0.0.1:8000"
-	}
+	adminBase := adminOriginFromRequest(r)
 	info := buildinfo.Current()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"edge_url":   edgeBase,
+		"edge_url":   adminBase,
+		"admin_url":  adminBase,
 		"version":    info.Version,
 		"commit":     info.Commit,
 		"build_time": info.BuildTime,
@@ -1000,24 +1027,36 @@ func (s *Server) audit(r *http.Request, actor, action, resourceType, resourceID,
 	})
 }
 
-func (s *Server) buildAgentCommands(st store.Settings, token, name string) map[string]string {
+func adminOriginFromRequest(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	host := strings.TrimSpace(r.Host)
+	if host == "" {
+		host = "127.0.0.1:8080"
+	}
+	return scheme + "://" + host
+}
+
+func (s *Server) buildAgentCommands(st store.Settings, adminBase, token, name string) map[string]string {
 	addr := st.PublicTunnelAddr
 	if addr == "" {
 		addr = "127.0.0.1:7844"
 	}
-	edgeBase := strings.TrimRight(st.PublicEdgeURL, "/")
-	if edgeBase == "" {
-		edgeBase = "http://127.0.0.1:8000"
+	dlBase := strings.TrimRight(adminBase, "/")
+	if dlBase == "" {
+		dlBase = "http://127.0.0.1:8080"
 	}
 	pinFlag := ""
 	if fp := s.currentFingerprint(); fp != "" {
 		pinFlag = fmt.Sprintf(" --server-fingerprint %s", fp)
 	}
 	cli := fmt.Sprintf("qingzhou-agent run --server %s --token %s%s", addr, token, pinFlag)
-	dlLinuxAmd64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/linux-amd64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", edgeBase, cli)
-	dlLinuxArm64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/linux-arm64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", edgeBase, cli)
-	dlDarwinArm64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/darwin-arm64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", edgeBase, cli)
-	dlWindows := fmt.Sprintf("Invoke-WebRequest -Uri \"%s/_qingzhou/agent/windows-amd64.exe\" -OutFile \"qingzhou-agent.exe\"; .\\qingzhou-agent.exe run --server %s --token %s%s", edgeBase, addr, token, pinFlag)
+	dlLinuxAmd64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/linux-amd64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", dlBase, cli)
+	dlLinuxArm64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/linux-arm64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", dlBase, cli)
+	dlDarwinArm64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/darwin-arm64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", dlBase, cli)
+	dlWindows := fmt.Sprintf("Invoke-WebRequest -Uri \"%s/_qingzhou/agent/windows-amd64.exe\" -OutFile \"qingzhou-agent.exe\"; .\\qingzhou-agent.exe run --server %s --token %s%s", dlBase, addr, token, pinFlag)
 	docker := fmt.Sprintf(`docker run -d --restart unless-stopped --name qz-%s --network host ghcr.io/qingzhou/qingzhou-agent:latest run --server %s --token %s%s`,
 		sanitizeName(name), addr, token, pinFlag)
 	systemd := fmt.Sprintf(`[Unit]

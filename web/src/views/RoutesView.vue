@@ -12,11 +12,12 @@ const router = useRouter()
 const rules = ref<Rule[]>([])
 const tunnels = ref<Tunnel[]>([])
 const edgeURL = ref('http://127.0.0.1:8000')
+const tunnelHostOnly = ref('127.0.0.1')
 const filterTunnel = ref('')
 const dialogOpen = ref(false)
 const editingId = ref('')
 const formErr = ref('')
-const tcpModal = ref<{ hostname: string; protocol: string; cmd: string; sshCmd: string } | null>(null)
+const tcpModal = ref<{ hostname: string; protocol: string; publicPort: number; directAddr: string; cmd: string; sshCmd: string } | null>(null)
 const deleteTarget = ref<Rule | null>(null)
 const copied = ref('')
 
@@ -25,6 +26,7 @@ const emptyForm = () => ({
   hostname: '',
   path_prefix: '',
   protocol: 'http' as 'http' | 'https' | 'tcp' | 'ssh',
+  public_port: 0,
   service_url: 'http://127.0.0.1:3000',
   host_override: '',
   origin_tls_verify: true,
@@ -56,6 +58,28 @@ async function load() {
   rules.value = rr.rules
   tunnels.value = tr.tunnels
   if (st.settings.public_edge_url) edgeURL.value = st.settings.public_edge_url
+  if (st.settings.public_tunnel_addr) {
+    tunnelHostOnly.value = st.settings.public_tunnel_addr.split(':')[0] || '127.0.0.1'
+  }
+}
+
+const DEFAULT_TARGETS: Record<'http' | 'https' | 'tcp' | 'ssh', string> = {
+  http: 'http://127.0.0.1:3000',
+  https: 'https://127.0.0.1:8443',
+  tcp: 'tcp://127.0.0.1:3389',
+  ssh: 'ssh://127.0.0.1:22',
+}
+
+function onProtocolChange() {
+  const cur = form.value.service_url.trim()
+  const isDefault = !cur || Object.values(DEFAULT_TARGETS).includes(cur)
+  if (isDefault) {
+    form.value.service_url = DEFAULT_TARGETS[form.value.protocol]
+  } else if (/^(http|https|tcp|ssh):\/\//i.test(cur)) {
+    form.value.service_url = cur.replace(/^(http|https|tcp|ssh):\/\//i, `${form.value.protocol}://`)
+  } else {
+    form.value.service_url = `${form.value.protocol}://${cur}`
+  }
 }
 
 function openCreate() {
@@ -74,6 +98,7 @@ function openEdit(r: Rule) {
     hostname: r.hostname,
     path_prefix: r.path_prefix,
     protocol: r.protocol,
+    public_port: r.public_port || 0,
     service_url: r.service_url,
     host_override: r.host_override,
     origin_tls_verify: r.origin_tls_verify,
@@ -96,6 +121,10 @@ async function handleSave() {
     hostname: form.value.hostname.trim(),
     path_prefix: form.value.path_prefix.trim(),
     protocol: form.value.protocol,
+    public_port:
+      form.value.protocol === 'tcp' || form.value.protocol === 'ssh'
+        ? Number(form.value.public_port) || 0
+        : 0,
     service_url: form.value.service_url.trim(),
     host_override: form.value.host_override.trim(),
     origin_tls_verify: form.value.origin_tls_verify,
@@ -135,9 +164,10 @@ async function confirmDelete() {
 
 function openTCPHelper(r: Rule) {
   const keyArg = r.access.mode === 'api_key' && r.access.api_key ? ` --api-key ${r.access.api_key}` : ''
-  const cmd = `qingzhou-agent access tcp --edge ${edgeURL.value} --hostname ${r.hostname} --listen 127.0.0.1:2222${keyArg}`
+  const cmd = `qingzhou-agent access tcp --edge ${edgeURL.value} --hostname ${r.hostname} --listen 127.0.0.1:13389${keyArg}`
   const sshCmd = `ssh -o ProxyCommand="qingzhou-agent access tcp --edge ${edgeURL.value} --hostname ${r.hostname} --stdio${keyArg}" user@${r.hostname}`
-  tcpModal.value = { hostname: r.hostname, protocol: r.protocol, cmd, sshCmd }
+  const directAddr = r.public_port ? `${tunnelHostOnly.value}:${r.public_port}` : ''
+  tcpModal.value = { hostname: r.hostname, protocol: r.protocol, publicPort: r.public_port || 0, directAddr, cmd, sshCmd }
 }
 
 function externalHref(r: Rule): string | null {
@@ -241,6 +271,14 @@ onMounted(() => {
                     <Globe v-else class="w-3 h-3" />
                     <span>{{ protocolBadge(r.protocol) }}</span>
                   </span>
+                  <span
+                    v-if="r.public_port"
+                    class="ml-1.5 inline-flex items-center px-2 py-0.5 rounded-full font-mono text-[11.5px] font-medium"
+                    :class="r.listen_error ? 'bg-[#fef3f2] text-[#b42318]' : 'bg-[#eff6ff] text-[#0051c3]'"
+                    :title="r.listen_error || `公网直连端口 :${r.public_port}`"
+                  >
+                    {{ r.listen_error ? `端口异常 :${r.public_port}` : `直连 :${r.public_port}` }}
+                  </span>
                 </td>
                 <td class="py-3.5 px-4 font-mono text-[12.5px] text-[#595959] whitespace-nowrap">{{ r.service_url }}</td>
                 <td class="py-3.5 px-4 whitespace-nowrap">
@@ -327,7 +365,7 @@ onMounted(() => {
             </div>
             <div>
               <label class="block text-[12.5px] font-medium text-[#595959] mb-1">协议类型</label>
-              <select v-model="form.protocol" class="input-base">
+              <select v-model="form.protocol" @change="onProtocolChange" class="input-base">
                 <option value="http">网页服务 (HTTP / WebSocket)</option>
                 <option value="https">加密源站 (HTTPS)</option>
                 <option value="tcp">通用端口穿透 (TCP)</option>
@@ -349,7 +387,31 @@ onMounted(() => {
 
           <div>
             <label class="block text-[12.5px] font-medium text-[#595959] mb-1">内网目标地址</label>
-            <input v-model="form.service_url" required class="input-base font-mono" />
+            <input v-model="form.service_url" required class="input-base font-mono" :placeholder="form.protocol === 'ssh' ? 'ssh://127.0.0.1:22' : form.protocol === 'tcp' ? 'tcp://127.0.0.1:3389' : 'http://127.0.0.1:3000'" />
+          </div>
+
+          <div v-if="form.protocol === 'tcp' || form.protocol === 'ssh'" class="rounded-[8px] bg-[#fafafa] border border-[#e5e5e5] p-3.5 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-[12.5px] font-medium text-[#1d1d1f]">公网直连端口（可选）</label>
+              <span class="text-[11.5px] text-[#737373]">留空则仅走 access tcp 安全代理</span>
+            </div>
+            <input
+              v-model.number="form.public_port"
+              type="number"
+              min="0"
+              max="65535"
+              placeholder="例如：13389（RDP）/ 2222（SSH），0 表示不开启"
+              class="input-base font-mono tabular-nums"
+            />
+            <p class="text-[12px] text-[#737373]">
+              填写后可直接连接 <code class="font-mono text-[#1d1d1f]">{{ tunnelHostOnly }}:{{ form.public_port || '端口' }}</code>，无需在访问端安装客户端。
+            </p>
+            <p
+              v-if="form.public_port > 0 && (form.access_mode === 'basic_auth' || form.access_mode === 'api_key')"
+              class="text-[12px] text-[#b45309] bg-[#fef3c7]/60 border border-[#fde68a] rounded-[6px] px-2.5 py-1.5"
+            >
+              注意：公网直连模式为裸 TCP，不会校验 Basic Auth 或 API Key；直连保护请改用「IP 白名单」或「限流」。
+            </p>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -416,9 +478,20 @@ onMounted(() => {
           </button>
         </div>
         <div class="p-5 space-y-4">
+          <div v-if="tcpModal.directAddr">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-[12.5px] font-medium text-[#1d1d1f]">方式一：公网直连（无需安装客户端）</span>
+              <button @click="copyText('direct', tcpModal.directAddr)" class="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#0051c3] cursor-pointer">
+                <Check v-if="copied === 'direct'" class="w-3.5 h-3.5" />
+                <Copy v-else class="w-3.5 h-3.5" />
+                <span>{{ copied === 'direct' ? '已复制' : '复制' }}</span>
+              </button>
+            </div>
+            <pre class="font-mono text-[12px] bg-[#eff6ff] text-[#0051c3] border border-[#bfdbfe] rounded-[7px] p-3 overflow-x-auto">{{ tcpModal.directAddr }}</pre>
+          </div>
           <div>
             <div class="flex items-center justify-between mb-1.5">
-              <span class="text-[12.5px] font-medium text-[#595959]">本地端口映射</span>
+              <span class="text-[12.5px] font-medium text-[#595959]">{{ tcpModal.directAddr ? '方式二：本地代理映射（access tcp）' : '本地端口映射' }}</span>
               <button @click="copyText('tcp', tcpModal.cmd)" class="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#0051c3] cursor-pointer">
                 <Check v-if="copied === 'tcp'" class="w-3.5 h-3.5" />
                 <Copy v-else class="w-3.5 h-3.5" />

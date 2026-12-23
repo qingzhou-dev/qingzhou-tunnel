@@ -35,6 +35,6 @@ RUN apk add --no-cache ca-certificates tzdata
 COPY --from=builder /out/qingzhou-server /usr/local/bin/qingzhou-server
 COPY --from=builder /out/qingzhou-agent-* /usr/local/bin/
 RUN ln -sf /usr/local/bin/qingzhou-agent-linux-$(apk --print-arch | sed 's/x86_64/amd64/;s/aarch64/arm64/') /usr/local/bin/qingzhou-agent
-EXPOSE 80 443 8080 7844/tcp 7844/udp
+EXPOSE 8000 8080 7844/tcp 7844/udp
 VOLUME ["/data"]
 ENTRYPOINT ["qingzhou-server", "--data-dir", "/data"]

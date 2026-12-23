@@ -69,10 +69,12 @@ ssh -p 2222 user@127.0.0.1
 ssh -o ProxyCommand="./bin/qingzhou-agent access tcp --edge http://127.0.0.1:8000 --hostname ssh.localhost --stdio" user@ssh.localhost
 ```
 
-## 生产部署（Docker Compose + 自动 HTTPS）
+## 生产部署（Docker Compose）
 
-编辑 `deploy/docker-compose.yml` 中的域名、邮箱与管理员密码后运行：
+默认使用 `network_mode: host`，新增 TCP/RDP/SSH 公网直连端口无需重启容器。直接运行：
 
 ```bash
-cd deploy && docker compose up -d --build
+cd deploy && docker compose up -d
 ```
+
+首次启动后打开 `http://<服务器IP>:8080` 进入网页初始化向导设置管理员账号与公网接入地址。如需内置自动 HTTPS（443），取消 `deploy/docker-compose.yml` 中 `QZ_HTTPS_ADDR` / `QZ_TLS_MODE` / `QZ_ACME_EMAIL` 的注释即可。

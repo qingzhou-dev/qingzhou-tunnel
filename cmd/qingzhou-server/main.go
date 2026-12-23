@@ -14,9 +14,9 @@ import (
 
 func main() {
 	var cfg server.Config
-	flag.StringVar(&cfg.HTTPAddr, "http-addr", envOr("QZ_HTTP_ADDR", ":8000"), "Edge HTTP listen address (empty to disable)")
-	flag.StringVar(&cfg.HTTPSAddr, "https-addr", envOr("QZ_HTTPS_ADDR", ""), "Edge HTTPS listen address (e.g. :443)")
-	flag.StringVar(&cfg.AdminAddr, "admin-addr", envOr("QZ_ADMIN_ADDR", ":8080"), "Admin dashboard & API listen address")
+	flag.StringVar(&cfg.HTTPAddr, "http-addr", envOrAllowEmpty("QZ_HTTP_ADDR", ":8000"), "Edge HTTP listen address (empty to disable)")
+	flag.StringVar(&cfg.HTTPSAddr, "https-addr", envOrAllowEmpty("QZ_HTTPS_ADDR", ""), "Edge HTTPS listen address (e.g. :443)")
+	flag.StringVar(&cfg.AdminAddr, "admin-addr", envOrAllowEmpty("QZ_ADMIN_ADDR", ":8080"), "Admin dashboard & API listen address")
 	flag.StringVar(&cfg.TunnelAddr, "tunnel-addr", envOr("QZ_TUNNEL_ADDR", ":7844"), "Dual-stack tunnel listen address (QUIC/UDP + TLS-yamux/TCP)")
 	flag.StringVar(&cfg.DataDir, "data-dir", envOr("QZ_DATA_DIR", "./data"), "Directory for SQLite DB, certs, and ACME storage")
 	flag.StringVar(&cfg.DBPath, "db", envOr("QZ_DB_PATH", ""), "SQLite database path (defaults to <data-dir>/qingzhou.db)")
@@ -53,6 +53,13 @@ func main() {
 
 func envOr(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func envOrAllowEmpty(key, fallback string) string {
+	if v, ok := os.LookupEnv(key); ok {
 		return v
 	}
 	return fallback

@@ -8,10 +8,17 @@ services:
     # 2. QUIC (7844/udp) 无 Docker NAT 损耗，性能与连接迁移更稳定
     network_mode: host
     environment:
-      QZ_HTTP_ADDR: ":80"
-      QZ_HTTPS_ADDR: ":443"
+      # 管理后台 + API + 客户端下载/升级（统一使用此端口）
       QZ_ADMIN_ADDR: ":8080"
+      # 内网 Agent 双栈隧道端口（TCP TLS+yamux / UDP QUIC）
       QZ_TUNNEL_ADDR: ":7844"
+      # 公网 HTTP 业务域名入口（默认 8000，避免与宿主机 Nginx 80 冲突；如需 80 请改为 ":80"）
+      # 如仅使用 TCP/RDP/SSH 公网直连端口模式，可设为 "" 关闭
+      QZ_HTTP_ADDR: ":8000"
+      # 如需内置 HTTPS（监听 443，仅在 tls_mode != http 时生效），取消以下注释：
+      # QZ_HTTPS_ADDR: ":443"
+      # QZ_TLS_MODE: "auto" # auto | manual | self-signed
+      # QZ_ACME_EMAIL: "admin@example.com"
     # 首次启动后打开 http://<服务器IP>:8080 进入网页初始化向导
     # 设置管理员账号与公网接入地址，无需在此填写密码或域名。
     volumes:

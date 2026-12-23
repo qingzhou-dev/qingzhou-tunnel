@@ -51,6 +51,7 @@ function actionLabel(action: string): string {
     'system.db_backup': '导出数据库备份',
     'system.tunnel_cert_rotate': '轮换隧道通信证书',
     'system.setup_complete': '完成首次安装初始化',
+    'agent.config_sync': '客户端配置同步失败',
   }
   return map[action] ?? action
 }

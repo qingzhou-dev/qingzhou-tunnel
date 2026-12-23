@@ -39,6 +39,7 @@ type Agent struct {
 	mu            sync.RWMutex
 	rulesByID     map[string]protocol.IngressRule
 	activeStreams atomic.Int64
+	logCh         chan protocol.AgentLog
 }
 
 func New(cfg Config) (*Agent, error) {
@@ -63,7 +64,23 @@ func New(cfg Config) (*Agent, error) {
 		log:       cfg.Logger,
 		guard:     g,
 		rulesByID: make(map[string]protocol.IngressRule),
+		logCh:     make(chan protocol.AgentLog, 64),
 	}, nil
+}
+
+func (a *Agent) emitLog(level, msg, target, traceID string) {
+	entry := protocol.AgentLog{
+		Level:       level,
+		Message:     msg,
+		Target:      target,
+		TraceID:     traceID,
+		TimestampMs: time.Now().UnixMilli(),
+	}
+	select {
+	case a.logCh <- entry:
+	default:
+		// Never block request forwarding if the control stream is congested.
+	}
 }
 
 // Run maintains a resilient dual-stack tunnel connection until ctx is cancelled.
@@ -116,6 +133,7 @@ func (a *Agent) dialDualStack(ctx context.Context) (transport.Session, error) {
 			return sess, nil
 		}
 		a.log.Info("QUIC unavailable, falling back to TLS+yamux", "server", a.cfg.ServerAddr, "reason", qErr)
+		a.emitLog("warn", fmt.Sprintf("QUIC 不可用，已回退至 TLS+yamux：%v", qErr), a.cfg.ServerAddr, "")
 		tCtx, cancel2 := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel2()
 		sess, tErr := transport.DialTLSYamux(tCtx, a.cfg.ServerAddr, tlsCfg)
@@ -218,6 +236,21 @@ func (a *Agent) connectAndServe(ctx context.Context) (kicked bool, err error) {
 		return protocol.WriteFrame(ctrl, env)
 	}
 
+	// Forward buffered agent diagnostics over the control stream.
+	go func() {
+		for {
+			select {
+			case <-sessCtx.Done():
+				return
+			case entry := <-a.logCh:
+				_ = sendCtrl(protocol.Envelope{
+					Type:     protocol.MsgAgentLog,
+					AgentLog: &entry,
+				})
+			}
+		}
+	}()
+
 	// Heartbeat loop.
 	go func() {
 		ticker := time.NewTicker(15 * time.Second)
@@ -268,7 +301,17 @@ func (a *Agent) connectAndServe(ctx context.Context) (kicked bool, err error) {
 			case protocol.MsgConfigSync:
 				if env.ConfigSync != nil {
 					if env.ConfigSync.Version <= lastCfgVersion {
-						a.log.Warn("ignored stale or replayed config sync", "version", env.ConfigSync.Version, "last_version", lastCfgVersion)
+						msg := fmt.Sprintf("ignored stale or replayed config sync (v%d <= v%d)", env.ConfigSync.Version, lastCfgVersion)
+						a.log.Warn(msg)
+						a.emitLog("warn", msg, "config_sync", "")
+						_ = sendCtrl(protocol.Envelope{
+							Type: protocol.MsgConfigAck,
+							ConfigAck: &protocol.ConfigAck{
+								Version: env.ConfigSync.Version,
+								OK:      false,
+								Error:   msg,
+							},
+						})
 						continue
 					}
 					lastCfgVersion = env.ConfigSync.Version
@@ -357,7 +400,9 @@ func (a *Agent) handleDataStream(ctx context.Context, st transport.Stream) {
 		rule, ok := a.rulesByID[hdr.RuleID]
 		a.mu.RUnlock()
 		if !ok || !rule.Enabled {
-			_ = protocol.WriteFrame(st, protocol.StreamAck{OK: false, Error: "rule not enabled on agent"})
+			msg := "rule not enabled on agent"
+			a.emitLog("warn", msg, target, hdr.TraceID)
+			_ = protocol.WriteFrame(st, protocol.StreamAck{OK: false, Error: msg})
 			return
 		}
 		target = rule.ServiceURL
@@ -367,6 +412,7 @@ func (a *Agent) handleDataStream(ctx context.Context, st transport.Stream) {
 	conn, err := a.dialLocal(ctx, target, hdr.OriginTLSVerify)
 	if err != nil {
 		a.log.Warn("local origin dial failed", "kind", hdr.Kind, "target", target, "err", err)
+		a.emitLog("error", "本地目标连接失败："+err.Error(), target, hdr.TraceID)
 		_ = protocol.WriteFrame(st, protocol.StreamAck{OK: false, Error: err.Error()})
 		return
 	}

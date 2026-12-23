@@ -104,6 +104,7 @@ const (
 	MsgPing          ControlMessageType = "ping"
 	MsgPong          ControlMessageType = "pong"
 	MsgKick          ControlMessageType = "kick"
+	MsgAgentLog      ControlMessageType = "agent_log"
 )
 
 // AuthChallenge is sent by the server on a fresh control stream to prevent AuthRequest replay.
@@ -197,6 +198,15 @@ type Kick struct {
 	Reason string `json:"reason"`
 }
 
+// AgentLog carries warning/error diagnostics reported by an agent over the control stream.
+type AgentLog struct {
+	Level       string `json:"level"` // info | warn | error
+	Message     string `json:"message"`
+	Target      string `json:"target,omitempty"`
+	TraceID     string `json:"trace_id,omitempty"`
+	TimestampMs int64  `json:"timestamp_ms,omitempty"`
+}
+
 // Envelope wraps control-plane messages into a single frame.
 type Envelope struct {
 	Type          ControlMessageType `json:"type"`
@@ -208,5 +218,6 @@ type Envelope struct {
 	Ping          *Ping              `json:"ping,omitempty"`
 	Pong          *Pong              `json:"pong,omitempty"`
 	Kick          *Kick              `json:"kick,omitempty"`
+	AgentLog      *AgentLog          `json:"agent_log,omitempty"`
 	SentAt        time.Time          `json:"sent_at,omitzero"`
 }

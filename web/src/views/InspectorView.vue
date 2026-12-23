@@ -8,19 +8,21 @@ const logs = ref<RequestLog[]>([])
 const paused = ref(false)
 const connected = ref(false)
 const keyword = ref('')
-const statusFilter = ref<'all' | 'err' | 'tcp'>('all')
+const statusFilter = ref<'all' | 'err' | 'tcp' | 'agent'>('all')
 let source: EventSource | null = null
 
 const filtered = computed(() =>
   logs.value.filter((l) => {
-    if (statusFilter.value === 'err' && l.status < 400) return false
+    if (statusFilter.value === 'err' && l.status < 400 && !l.error) return false
     if (statusFilter.value === 'tcp' && l.method !== 'TCP') return false
+    if (statusFilter.value === 'agent' && l.method !== 'AGENT' && l.method !== 'SYNC') return false
     if (keyword.value) {
       const k = keyword.value.toLowerCase()
       return (
         l.hostname.toLowerCase().includes(k) ||
         l.path.toLowerCase().includes(k) ||
-        l.tunnel_name.toLowerCase().includes(k)
+        l.tunnel_name.toLowerCase().includes(k) ||
+        (l.error || '').toLowerCase().includes(k)
       )
     }
     return true
@@ -93,11 +95,12 @@ onBeforeUnmount(() => source?.close())
               { k: 'all', label: '全部' },
               { k: 'err', label: '仅异常' },
               { k: 'tcp', label: 'TCP/SSH' },
+              { k: 'agent', label: 'Agent 日志' },
             ]"
             :key="opt.k"
             role="tab"
             :aria-selected="statusFilter === opt.k"
-            @click="statusFilter = opt.k as 'all' | 'err' | 'tcp'"
+            @click="statusFilter = opt.k as 'all' | 'err' | 'tcp' | 'agent'"
             class="px-3 py-1 rounded-[5px] text-[12.5px] font-medium cursor-pointer ui-transition"
             :class="statusFilter === opt.k ? 'bg-[#f4f4f5] text-[#1d1d1f]' : 'text-[#595959] hover:text-[#1d1d1f]'"
           >
@@ -133,8 +136,13 @@ onBeforeUnmount(() => source?.close())
                   </span>
                 </td>
                 <td class="py-2.5 px-3 font-mono text-[12px] font-medium text-[#1d1d1f] whitespace-nowrap">{{ l.method }}</td>
-                <td class="py-2.5 px-4 font-mono text-[12px] text-[#1d1d1f] max-w-md xl:max-w-xl truncate">
-                  <span class="text-[#595959]">{{ l.hostname }}</span>{{ l.path }}
+                <td class="py-2.5 px-4 font-mono text-[12px] text-[#1d1d1f] max-w-md xl:max-w-xl">
+                  <div class="truncate">
+                    <span class="text-[#595959]">{{ l.hostname }}</span>{{ l.path ? ` ${l.path}` : '' }}
+                  </div>
+                  <div v-if="l.error" class="mt-0.5 font-sans text-[11.5px] text-[#b42318] break-all">
+                    {{ l.error }}
+                  </div>
                 </td>
                 <td class="py-2.5 px-3 whitespace-nowrap">
                   <router-link :to="`/tunnels/${l.tunnel_id}`" class="text-[#0051c3] hover:underline">

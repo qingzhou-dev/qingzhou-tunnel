@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -253,6 +254,57 @@ func (h *Hub) HandleSession(ctx context.Context, sess transport.Session) {
 					"version", env.ConfigAck.Version,
 					"err", env.ConfigAck.Error,
 				)
+				h.inspector.RecordRequest(store.RequestLog{
+					Timestamp:  time.Now().UTC(),
+					TunnelID:   tunnel.ID,
+					TunnelName: tunnel.Name,
+					Protocol:   "agent",
+					Method:     "SYNC",
+					Hostname:   fmt.Sprintf("config v%d", env.ConfigAck.Version),
+					Path:       "rejected",
+					Status:     500,
+					ClientIP:   remoteIP,
+					Error:      env.ConfigAck.Error,
+				})
+				auditCtx, auditCancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_ = h.st.AddAuditLog(auditCtx, store.AuditLog{
+					Actor:        "agent:" + tunnel.Name,
+					Action:       "agent.config_sync",
+					ResourceType: "tunnel",
+					ResourceID:   tunnel.ID,
+					Detail:       fmt.Sprintf("v%d 配置下发被拒绝：%s", env.ConfigAck.Version, env.ConfigAck.Error),
+					ClientIP:     remoteIP,
+					Status:       "failed",
+				})
+				auditCancel()
+			}
+		case protocol.MsgAgentLog:
+			if env.AgentLog != nil {
+				lvl := strings.ToLower(strings.TrimSpace(env.AgentLog.Level))
+				status := 200
+				if lvl == "warn" || lvl == "warning" {
+					status = 400
+					h.logger.Warn("agent log", "tunnel_id", tunnel.ID, "name", tunnel.Name, "target", env.AgentLog.Target, "msg", env.AgentLog.Message)
+				} else if lvl == "error" {
+					status = 500
+					h.logger.Error("agent log", "tunnel_id", tunnel.ID, "name", tunnel.Name, "target", env.AgentLog.Target, "msg", env.AgentLog.Message)
+				} else {
+					lvl = "info"
+					h.logger.Info("agent log", "tunnel_id", tunnel.ID, "name", tunnel.Name, "target", env.AgentLog.Target, "msg", env.AgentLog.Message)
+				}
+				h.inspector.RecordRequest(store.RequestLog{
+					ID:         env.AgentLog.TraceID,
+					Timestamp:  time.Now().UTC(),
+					TunnelID:   tunnel.ID,
+					TunnelName: tunnel.Name,
+					Protocol:   "agent",
+					Method:     "AGENT",
+					Hostname:   strings.ToUpper(lvl),
+					Path:       env.AgentLog.Target,
+					Status:     status,
+					ClientIP:   remoteIP,
+					Error:      env.AgentLog.Message,
+				})
 			}
 		}
 	}

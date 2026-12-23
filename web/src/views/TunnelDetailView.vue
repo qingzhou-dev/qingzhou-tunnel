@@ -1106,8 +1106,13 @@ onBeforeUnmount(() => {
                     </span>
                   </td>
                   <td class="py-2.5 px-3 font-mono text-[12px] font-medium text-[#1d1d1f] whitespace-nowrap">{{ l.method }}</td>
-                  <td class="py-2.5 px-4 font-mono text-[12px] text-[#1d1d1f] max-w-md truncate">
-                    <span class="text-[#595959]">{{ l.hostname }}</span>{{ l.path }}
+                  <td class="py-2.5 px-4 font-mono text-[12px] text-[#1d1d1f] max-w-md">
+                    <div class="truncate">
+                      <span class="text-[#595959]">{{ l.hostname }}</span>{{ l.path ? ` ${l.path}` : '' }}
+                    </div>
+                    <div v-if="l.error" class="mt-0.5 font-sans text-[11.5px] text-[#b42318] break-all">
+                      {{ l.error }}
+                    </div>
                   </td>
                   <td class="py-2.5 px-3 tabular-nums text-[#595959] whitespace-nowrap">{{ l.latency_ms }} ms</td>
                   <td class="py-2.5 px-3 tabular-nums text-[#595959] whitespace-nowrap">{{ formatBytes(l.bytes_out) }}</td>

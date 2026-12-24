@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { ArrowUpRight, Check, Copy, X } from 'lucide-vue-next'
 import type { AgentCommands } from '@/types'
+import { copyToClipboard } from '@/composables/useToast'
 
 const props = defineProps<{
   title: string
@@ -53,7 +54,9 @@ const tabHint = computed(() => {
 })
 
 async function copy(key: string, text: string) {
-  await navigator.clipboard.writeText(text)
+  const label = key === 'token' ? '隧道令牌' : '命令'
+  const ok = await copyToClipboard(text, label)
+  if (!ok) return
   copiedKey.value = key
   setTimeout(() => {
     if (copiedKey.value === key) copiedKey.value = ''

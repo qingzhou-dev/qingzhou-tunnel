@@ -6,6 +6,7 @@ import { api, formatBytes, formatRelative } from '@/api'
 import type { AgentCommands, AgentPlatformStatus, Tunnel } from '@/types'
 import CommandModal from '@/components/CommandModal.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
+import { copyToClipboard } from '@/composables/useToast'
 
 const router = useRouter()
 const tunnels = ref<Tunnel[]>([])
@@ -78,7 +79,8 @@ function platformLabelCN(p: AgentPlatformStatus): string {
 }
 
 async function copyDownloadCmd(p: AgentPlatformStatus) {
-  await navigator.clipboard.writeText(platformCommand(p))
+  const ok = await copyToClipboard(platformCommand(p), `${platformLabelCN(p)} 下载命令`)
+  if (!ok) return
   copiedPlatform.value = p.id
   setTimeout(() => {
     if (copiedPlatform.value === p.id) copiedPlatform.value = ''

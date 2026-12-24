@@ -32,6 +32,7 @@ import BandwidthChart from '@/components/BandwidthChart.vue'
 import CommandModal from '@/components/CommandModal.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import RuleModal from '@/components/RuleModal.vue'
+import { copyToClipboard } from '@/composables/useToast'
 
 const route = useRoute()
 const router = useRouter()
@@ -122,7 +123,20 @@ async function loadAll() {
 }
 
 async function copy(key: string, text: string) {
-  await navigator.clipboard.writeText(text)
+  const label =
+    key === 'token-copy'
+      ? '隧道令牌'
+      : key === 'tunnel-id'
+        ? '隧道 ID'
+        : key === 'replica-id'
+          ? '实例 ID'
+          : key === 'upgrade-cmd'
+            ? '升级命令'
+            : key === 'direct' || key.startsWith('port-')
+              ? '直连地址'
+              : '命令'
+  const ok = await copyToClipboard(text, label)
+  if (!ok) return
   copiedKey.value = key
   setTimeout(() => {
     if (copiedKey.value === key) copiedKey.value = ''

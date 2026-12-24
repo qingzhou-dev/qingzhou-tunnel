@@ -6,6 +6,7 @@ import { api } from '@/api'
 import type { Rule, Tunnel } from '@/types'
 import RuleModal from '@/components/RuleModal.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
+import { copyToClipboard } from '@/composables/useToast'
 
 const route = useRoute()
 const router = useRouter()
@@ -96,7 +97,9 @@ function externalHref(r: Rule): string | null {
 }
 
 async function copyText(k: string, text: string) {
-  await navigator.clipboard.writeText(text)
+  const label = k.startsWith('port-') || k === 'direct' ? '直连地址' : '连接命令'
+  const ok = await copyToClipboard(text, label)
+  if (!ok) return
   copied.value = k
   setTimeout(() => {
     if (copied.value === k) copied.value = ''

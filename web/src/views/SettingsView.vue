@@ -4,6 +4,7 @@ import { Check, Copy, Database, Download, HardDrive, RefreshCw, ShieldAlert, Tra
 import { api, formatBytes } from '@/api'
 import type { DBStats, Settings } from '@/types'
 import ConfirmModal from '@/components/ConfirmModal.vue'
+import { copyToClipboard } from '@/composables/useToast'
 
 const settings = ref<Settings>({
   base_domain: '',
@@ -167,7 +168,8 @@ async function updatePassword() {
 }
 
 async function copyFP() {
-  await navigator.clipboard.writeText(fingerprint.value)
+  const ok = await copyToClipboard(fingerprint.value, '证书指纹')
+  if (!ok) return
   copied.value = true
   setTimeout(() => (copied.value = false), 1500)
 }

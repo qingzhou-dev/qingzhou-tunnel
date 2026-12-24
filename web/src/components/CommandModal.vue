@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { ArrowUpRight, Check, Copy, X } from 'lucide-vue-next'
 import type { AgentCommands } from '@/types'
 
@@ -17,9 +17,8 @@ type CommandTab =
   | 'download_darwin_arm64'
   | 'download_darwin_amd64'
   | 'download_windows'
+  | 'service'
   | 'cli'
-  | 'docker'
-  | 'systemd'
 
 const tabs: { k: CommandTab; label: string }[] = [
   { k: 'download_linux_amd64', label: 'Linux (x64)' },
@@ -27,13 +26,31 @@ const tabs: { k: CommandTab; label: string }[] = [
   { k: 'download_darwin_arm64', label: 'macOS (Apple 芯片)' },
   { k: 'download_darwin_amd64', label: 'macOS (Intel)' },
   { k: 'download_windows', label: 'Windows' },
-  { k: 'cli', label: '仅启动命令' },
-  { k: 'docker', label: '容器运行' },
-  { k: 'systemd', label: '系统服务' },
+  { k: 'service', label: '服务管理' },
+  { k: 'cli', label: '前台运行' },
 ]
 
 const tab = ref<CommandTab>('download_linux_amd64')
 const copiedKey = ref('')
+
+const tabHint = computed(() => {
+  switch (tab.value) {
+    case 'download_linux_amd64':
+    case 'download_linux_arm64':
+      return '会自动注册 systemd 服务并立即启动，实现开机自启（root 用户可省略 sudo）。'
+    case 'download_darwin_arm64':
+    case 'download_darwin_amd64':
+      return '默认注册为当前用户 LaunchAgent（登录自启，无需 sudo）；如需系统开机自启，请加 sudo 运行。'
+    case 'download_windows':
+      return '请以管理员身份打开 PowerShell 执行，会自动注册为系统开机自启计划任务并立即启动。'
+    case 'service':
+      return '同一台机器部署多个隧道时，可给 install / status / uninstall 加上 --name <服务名> 区分。'
+    case 'cli':
+      return '仅在前台运行，适合临时调试；关闭终端或重启后不会自动恢复。'
+    default:
+      return ''
+  }
+})
 
 async function copy(key: string, text: string) {
   await navigator.clipboard.writeText(text)
@@ -113,6 +130,9 @@ async function copy(key: string, text: string) {
             </button>
           </div>
           <pre class="font-mono text-[12px] leading-relaxed bg-[#18181b] text-[#f4f4f5] rounded-[7px] p-3.5 overflow-x-auto whitespace-pre-wrap break-all">{{ props.commands[tab] }}</pre>
+          <p v-if="tabHint" class="mt-2 text-[12px] text-[#737373] leading-relaxed">
+            {{ tabHint }}
+          </p>
         </div>
       </div>
 

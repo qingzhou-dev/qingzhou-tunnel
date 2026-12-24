@@ -28,7 +28,7 @@ export interface Tunnel {
 
 export interface AgentCommands {
   cli: string
-  docker: string
+  service: string
   systemd: string
   download_linux_amd64: string
   download_linux_arm64: string

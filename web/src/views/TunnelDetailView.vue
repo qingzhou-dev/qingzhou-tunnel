@@ -377,7 +377,10 @@ async function startLogsStream() {
   logs.value = res.logs
   logSource = new EventSource('/api/v1/inspector/stream', { withCredentials: true })
   logSource.onopen = () => (logsConnected.value = true)
-  logSource.onerror = () => (logsConnected.value = false)
+  logSource.onerror = () => {
+    logsConnected.value = false
+    void api.verifySession(3000)
+  }
   logSource.onmessage = (ev) => {
     if (logsPaused.value) return
     try {

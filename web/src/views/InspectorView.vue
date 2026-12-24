@@ -45,7 +45,10 @@ async function init() {
   logs.value = res.logs
   source = new EventSource('/api/v1/inspector/stream', { withCredentials: true })
   source.onopen = () => (connected.value = true)
-  source.onerror = () => (connected.value = false)
+  source.onerror = () => {
+    connected.value = false
+    void api.verifySession(3000)
+  }
   source.onmessage = (ev) => {
     if (paused.value) return
     try {

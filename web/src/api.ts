@@ -28,6 +28,20 @@ export class ApiError extends Error {
 }
 
 let csrfTokenCache = ''
+let unauthorizedHandler: (() => void) | null = null
+let lastSessionCheckAt = 0
+
+export function setUnauthorizedHandler(fn: () => void) {
+  unauthorizedHandler = fn
+}
+
+function handleUnauthorized(path: string, force = false) {
+  if (!force && (path.startsWith('/api/v1/auth/login') || path.startsWith('/api/v1/auth/me'))) {
+    return
+  }
+  csrfTokenCache = ''
+  unauthorizedHandler?.()
+}
 
 function randomNonce(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -101,6 +115,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     csrfTokenCache = data.csrf_token
   }
   if (!res.ok) {
+    if (res.status === 401) {
+      handleUnauthorized(path)
+    }
     const retryAfter = typeof data.retry_after === 'number' ? data.retry_after : undefined
     throw new ApiError(localizeErrorMessage(data.error, res.status), res.status, retryAfter)
   }
@@ -125,6 +142,21 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   me: () => request<{ user: User }>('/api/v1/auth/me'),
+  verifySession: async (minIntervalMs = 0) => {
+    const now = Date.now()
+    if (minIntervalMs > 0 && now - lastSessionCheckAt < minIntervalMs) {
+      return
+    }
+    lastSessionCheckAt = now
+    try {
+      const res = await fetch('/api/v1/auth/me', { credentials: 'include' })
+      if (res.status === 401) {
+        handleUnauthorized('/api/v1/auth/me', true)
+      }
+    } catch {
+      // Ignore transient network errors.
+    }
+  },
   login: (username: string, password: string) =>
     request<{ user: User }>('/api/v1/auth/login', {
       method: 'POST',
@@ -252,6 +284,9 @@ export const api = {
       headers,
     })
     if (!res.ok) {
+      if (res.status === 401) {
+        handleUnauthorized('/api/v1/system/db/backup')
+      }
       const text = await res.text()
       let msg = `备份下载失败 (${res.status})`
       try {
@@ -260,7 +295,7 @@ export const api = {
       } catch {
         // ignore parse error
       }
-      throw new ApiError(msg, res.status)
+      throw new ApiError(localizeErrorMessage(msg, res.status), res.status)
     }
     const disp = res.headers.get('Content-Disposition') || ''
     const match = disp.match(/filename="([^"]+)"/)

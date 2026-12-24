@@ -105,6 +105,53 @@ func main() {
 			os.Exit(1)
 		}
 
+	case "install":
+		fs := flag.NewFlagSet("install", flag.ExitOnError)
+		name := fs.String("name", agent.DefaultServiceName, "Service name (default: qingzhou-agent)")
+		serverAddr := fs.String("server", os.Getenv("QZ_SERVER"), "Tunnel server address host:port (e.g. tunnel.example.com:7844)")
+		token := fs.String("token", os.Getenv("QZ_TOKEN"), "Tunnel token generated from the dashboard")
+		mode := fs.String("transport", "auto", "Transport mode: auto (QUIC with TLS-yamux fallback) | quic | tls-yamux")
+		insecure := fs.Bool("insecure", false, "Skip TLS verification (dev only; prefer --server-fingerprint)")
+		fingerprint := fs.String("server-fingerprint", os.Getenv("QZ_SERVER_FINGERPRINT"), "Pinned SHA-256 certificate fingerprint")
+		allowCIDR := fs.String("allow-cidr", "", "Comma-separated allowlist CIDRs for local target dialing")
+		denyCIDR := fs.String("deny-cidr", "", "Comma-separated extra denylist CIDRs")
+		_ = fs.Parse(os.Args[2:])
+
+		if err := agent.InstallService(agent.ServiceConfig{
+			Name:              *name,
+			ServerAddr:        *serverAddr,
+			Token:             *token,
+			TransportMode:     protocol.TransportMode(*mode),
+			Insecure:          *insecure,
+			ServerFingerprint: *fingerprint,
+			AllowCIDRs:        splitCSV(*allowCIDR),
+			DenyCIDRs:         splitCSV(*denyCIDR),
+		}); err != nil {
+			logger.Error("install service failed", "err", err)
+			os.Exit(1)
+		}
+
+	case "uninstall":
+		fs := flag.NewFlagSet("uninstall", flag.ExitOnError)
+		name := fs.String("name", agent.DefaultServiceName, "Service name (default: qingzhou-agent)")
+		removeBin := fs.Bool("remove-binary", false, "Also remove the installed agent binary")
+		_ = fs.Parse(os.Args[2:])
+
+		if err := agent.UninstallService(*name, *removeBin); err != nil {
+			logger.Error("uninstall service failed", "err", err)
+			os.Exit(1)
+		}
+
+	case "status":
+		fs := flag.NewFlagSet("status", flag.ExitOnError)
+		name := fs.String("name", agent.DefaultServiceName, "Service name (default: qingzhou-agent)")
+		_ = fs.Parse(os.Args[2:])
+
+		if err := agent.ServiceStatus(*name); err != nil {
+			logger.Error("query service status failed", "err", err)
+			os.Exit(1)
+		}
+
 	case "version", "-v", "--version":
 		fmt.Printf("%s\n", buildinfo.FormatBanner("qingzhou-agent"))
 
@@ -118,6 +165,9 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, `Qingzhou Tunnel Agent (轻舟隧道客户端)
 
 Usage:
+  qingzhou-agent install --server <host:port> --token <token> [--name <svc>] [--transport auto|quic|tls-yamux] [--server-fingerprint <sha256>]
+  qingzhou-agent status [--name <svc>]
+  qingzhou-agent uninstall [--name <svc>] [--remove-binary]
   qingzhou-agent run --server <host:port> --token <token> [--transport auto|quic|tls-yamux] [--server-fingerprint <sha256>]
   qingzhou-agent access tcp --edge <url> --hostname <host> [--listen 127.0.0.1:2222 | --stdio]
   qingzhou-agent upgrade --edge <url> [--force] [--insecure]

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Eye, EyeOff, Lock } from 'lucide-vue-next'
 import { ApiError } from '@/api'
@@ -15,14 +15,17 @@ const password = ref('')
 const showPassword = ref(false)
 const loading = ref(false)
 const error = ref('')
+const expired = computed(() => route.query.expired === '1' && !error.value)
 
 async function handleSubmit() {
   error.value = ''
   loading.value = true
   try {
     await auth.login(username.value, password.value)
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
-    router.push(redirect)
+    const redirect = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/')
+      ? route.query.redirect
+      : '/'
+    router.replace(redirect)
   } catch (e) {
     if (e instanceof ApiError) {
       if (e.status === 429) {
@@ -81,6 +84,10 @@ async function handleSubmit() {
             </button>
           </div>
         </div>
+
+        <p v-if="expired" role="status" class="text-[13px] text-[#b45309] bg-[#fef3c7]/60 border border-[#fde68a] rounded-[7px] px-3 py-2">
+          登录状态已失效，请重新登录
+        </p>
 
         <p v-if="error" role="alert" class="text-[13px] text-[#b42318] bg-[#fef3f2] border border-[#fecdca] rounded-[7px] px-3 py-2">
           {{ error }}

@@ -1054,14 +1054,22 @@ func (s *Server) buildAgentCommands(st store.Settings, adminBase, token, name st
 	if fp := s.currentFingerprint(); fp != "" {
 		pinFlag = fmt.Sprintf(" --server-fingerprint %s", fp)
 	}
-	cli := fmt.Sprintf("qingzhou-agent run --server %s --token %s%s", addr, token, pinFlag)
-	dlLinuxAmd64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/linux-amd64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", dlBase, cli)
-	dlLinuxArm64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/linux-arm64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", dlBase, cli)
-	dlDarwinArm64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/darwin-arm64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", dlBase, cli)
-	dlDarwinAmd64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/darwin-amd64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./%s", dlBase, cli)
-	dlWindows := fmt.Sprintf("Invoke-WebRequest -Uri \"%s/_qingzhou/agent/windows-amd64.exe\" -OutFile \"qingzhou-agent.exe\"; .\\qingzhou-agent.exe run --server %s --token %s%s", dlBase, addr, token, pinFlag)
-	docker := fmt.Sprintf(`docker run -d --restart unless-stopped --name qz-%s --network host ghcr.io/qingzhou/qingzhou-agent:latest run --server %s --token %s%s`,
-		sanitizeName(name), addr, token, pinFlag)
+	runArgs := fmt.Sprintf("run --server %s --token %s%s", addr, token, pinFlag)
+	installArgs := fmt.Sprintf("install --server %s --token %s%s", addr, token, pinFlag)
+	cli := "qingzhou-agent " + runArgs
+	dlLinuxAmd64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/linux-amd64\" -o qingzhou-agent && chmod +x qingzhou-agent && sudo ./qingzhou-agent %s", dlBase, installArgs)
+	dlLinuxArm64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/linux-arm64\" -o qingzhou-agent && chmod +x qingzhou-agent && sudo ./qingzhou-agent %s", dlBase, installArgs)
+	dlDarwinArm64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/darwin-arm64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./qingzhou-agent %s", dlBase, installArgs)
+	dlDarwinAmd64 := fmt.Sprintf("curl -fL \"%s/_qingzhou/agent/darwin-amd64\" -o qingzhou-agent && chmod +x qingzhou-agent && ./qingzhou-agent %s", dlBase, installArgs)
+	dlWindows := fmt.Sprintf("Invoke-WebRequest -Uri \"%s/_qingzhou/agent/windows-amd64.exe\" -OutFile \"qingzhou-agent.exe\"; .\\qingzhou-agent.exe %s", dlBase, installArgs)
+	service := fmt.Sprintf(`# 安装并设为开机自启（Linux / Windows 需管理员权限，macOS 可选 sudo）
+qingzhou-agent %s
+
+# 查看服务运行与自启状态
+qingzhou-agent status
+
+# 停止并卸载开机自启服务（加 --remove-binary 可一并删除二进制）
+qingzhou-agent uninstall`, installArgs)
 	systemd := fmt.Sprintf(`[Unit]
 Description=Qingzhou Tunnel Agent (%s)
 After=network-online.target
@@ -1076,7 +1084,7 @@ RestartSec=3
 WantedBy=multi-user.target`, name, cli)
 	return map[string]string{
 		"cli":                  cli,
-		"docker":               docker,
+		"service":              service,
 		"systemd":              systemd,
 		"download_linux_amd64": dlLinuxAmd64,
 		"download_linux_arm64": dlLinuxArm64,
@@ -1084,22 +1092,6 @@ WantedBy=multi-user.target`, name, cli)
 		"download_darwin_amd64": dlDarwinAmd64,
 		"download_windows":      dlWindows,
 	}
-}
-
-func sanitizeName(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	var b strings.Builder
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
-			b.WriteRune(r)
-		} else {
-			b.WriteRune('-')
-		}
-	}
-	if b.Len() == 0 {
-		return "agent"
-	}
-	return b.String()
 }
 
 func readJSON(r *http.Request, v any) error {

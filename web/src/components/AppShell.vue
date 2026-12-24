@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Activity,
@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-vue-next'
+import { api } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import BrandMark from '@/components/BrandMark.vue'
 
@@ -38,6 +39,22 @@ async function handleLogout() {
   await auth.logout()
   router.push('/login')
 }
+
+function handleVisibilityOrFocus() {
+  if (document.visibilityState === 'visible') {
+    void api.verifySession(5000)
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', handleVisibilityOrFocus)
+  window.addEventListener('focus', handleVisibilityOrFocus)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', handleVisibilityOrFocus)
+  window.removeEventListener('focus', handleVisibilityOrFocus)
+})
 </script>
 
 <template>
